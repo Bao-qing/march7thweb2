@@ -189,6 +189,9 @@
       display: flex;
       flex-direction: column;
       overflow-y: auto;
+      overflow-x: hidden;
+      max-width: 100%;
+      box-sizing: border-box;
       background: #fafbfe;
     }
 
@@ -198,6 +201,7 @@
       max-width: 1300px;
       margin: 0 auto;
       width: 100%;
+      box-sizing: border-box;
     }
 
     .content-view.active {
@@ -1684,8 +1688,11 @@
 
       /* 顶部分类导航栏在手机端全边缘滑动手感增强 */
       .pivot-bar-container {
-        margin: 0 -12px 14px -12px;
-        padding: 4px 12px;
+        margin: 0 0 16px 0;
+        padding: 4px 0;
+        width: 100%;
+        max-width: 100%;
+        box-sizing: border-box;
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
       }
