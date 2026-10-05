@@ -1,0 +1,21 @@
+{
+  "host": "127.0.0.1",
+  "port": 8088,
+  "password": "",
+  "auth_enabled": false,
+  "assistant_dir": "F:\Mihoyo\March7thAssistant",
+  "max_logs": 3000,
+  "session_days": 7,
+  "auto_update_enabled": true,
+  "onebot_enabled": false,
+  "onebot_endpoint": "",
+  "onebot_token": "",
+  "onebot_user_id": "",
+  "onebot_group_id": "",
+  "onebot_notify_update": true,
+  "onebot_notify_schedule": true,
+  "schedules": {
+    "tasks": [],
+    "history": []
+  }
+}
