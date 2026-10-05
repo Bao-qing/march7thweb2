@@ -2112,7 +2112,7 @@
               <div id="assistantDirStatus" style="font-size: 12px; margin-top: 6px; color: var(--text-muted); line-height: 1.6; word-break: break-all;"></div>
             </div>
             <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
-              <input type="text" id="webui_cfg_assistant_dir" class="input-field" placeholder="例如: D:\March7thAssistant" style="width: 300px;" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
+              <input type="text" id="webui_cfg_assistant_dir" class="input-field" placeholder="例如: D:\March7thAssistant" style="width: 300px;" onblur="saveWebUIOnlyConfig(true)" onchange="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
               <button class="btn-secondary" style="background: white; border: 1px solid #d1d5db; padding: 7px 14px; font-size: 13px;" onclick="checkAssistantDir()">检测</button>
             </div>
           </div>
@@ -2488,6 +2488,9 @@
           showToast('登录成功');
           document.getElementById('logoutBtn').style.display = 'flex';
           startApp();
+          // 登录成功后重新获取最新配置回显
+          fetchWebUIOnlyConfig();
+          fetchAllConfig();
         } else {
           err.innerText = json.message || '密码错误';
           err.style.display = 'block';
@@ -2570,7 +2573,9 @@
         if (json.code === 0) {
           renderAssistantDirStatus(json.data);
           if (json.data.valid) {
-            showToast(`目录检测通过：${json.data.mode === 'executable' ? '可执行文件模式' : '源码模式'}`);
+            showToast(`目录检测通过：${json.data.mode === 'executable' ? '可执行文件模式' : '源码模式'}，已自动同步`);
+            // 检测通过后自动保存并重新加载配置
+            await saveWebUIOnlyConfig(true);
           } else {
             showToast('该目录中未找到 main.py 或 March7th Assistant.exe');
           }
@@ -2686,6 +2691,8 @@
             updateSaveStatusIndicator('saved', 'WebUI 设置已自动同步');
           }
           fetchWebUIOnlyConfig();
+          // 重新读取可能随小助手目录变化的全量业务配置
+          fetchAllConfig();
         } else {
           showToast(`保存失败: ${json.message}`);
         }
@@ -3853,9 +3860,17 @@
     // 保存所有分类中的当前变更（保留手动保存按钮）
     async function saveAllCurrentSettings() {
       if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
+
+      // 如果当前正在 WebUI 设置面板，同步保存 WebUI 设置
+      if (currentCategory === 'webui_server') {
+        await saveWebUIOnlyConfig(false);
+      }
+
       if (Object.keys(pendingChanges).length === 0) {
-        updateSaveStatusIndicator('saved', '已实时保存');
-        showToast('所有设置已保存');
+        if (currentCategory !== 'webui_server') {
+          updateSaveStatusIndicator('saved', '已实时保存');
+          showToast('所有设置已保存');
+        }
         return;
       }
       updateSaveStatusIndicator('saving', '正在保存...');
