@@ -42,3 +42,6 @@ desktop.ini
 # Local runtime config & state
 # (若需要版本控制默认配置，请参考 webui_config.example.json)
 webui_config.json
+
+# Local scratch (backups, extracted data)
+scratch/

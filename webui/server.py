@@ -24,6 +24,7 @@ from .core.process_manager import (
 from .core.scheduler import scheduler
 from .core.updater import check_update_info, run_git_pull, auto_update_loop
 from .core.notifier import send_onebot_message, import_onebot_from_march7th
+from .core.notify_tutorial import handle_notify_tutorial
 
 # ===================== HTTP 认证中间件 =====================
 @web.middleware
@@ -462,6 +463,9 @@ def create_app() -> web.Application:
     app.router.add_post("/api/webui/execute_update", handle_execute_update)
     app.router.add_post("/api/webui/notify/test", handle_notify_test)
     app.router.add_post("/api/webui/notify/import_config", handle_notify_import)
+
+    app.router.add_get("/api/notify/tutorial/{provider}", handle_notify_tutorial)
+    app.router.add_post("/api/notify/test_task", handle_task_start)
 
     app.router.add_get("/api/cloud_game/status", handle_cloud_game_status)
     app.router.add_post("/api/cloud_game/launch", handle_cloud_game_launch)

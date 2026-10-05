@@ -823,6 +823,160 @@
       opacity: 1;
     }
 
+    /* 官方风格可展开通知设置卡片 */
+    .expandable-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: var(--border-radius);
+      margin-bottom: 12px;
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    .expandable-card:hover {
+      border-color: rgba(241, 140, 185, 0.4);
+    }
+
+    .expandable-header {
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      cursor: pointer;
+      user-select: none;
+      background: white;
+    }
+
+    .expandable-header-left {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .expandable-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .expandable-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      line-height: 1.4;
+    }
+
+    .expandable-header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .btn-tutorial {
+      background: #f1f5f9;
+      color: #475569;
+      border: 1px solid #cbd5e1;
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .btn-tutorial:hover {
+      background: var(--primary-light);
+      color: var(--primary-hover);
+      border-color: var(--primary);
+    }
+
+    .expand-arrow {
+      width: 24px;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    .expandable-card.open .expand-arrow {
+      transform: rotate(180deg);
+    }
+
+    .expandable-body {
+      display: none;
+      padding: 6px 20px 16px 20px;
+      background: #fafbfe;
+      border-top: 1px solid rgba(0, 0, 0, 0.04);
+    }
+
+    .expandable-card.open .expandable-body {
+      display: block;
+      animation: fadeIn 0.2s ease-out;
+    }
+
+    .badge-image {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(16, 185, 129, 0.12);
+      color: #059669;
+      font-weight: 600;
+    }
+
+    /* 教程弹窗内容样式 */
+    .tutorial-content {
+      font-size: 13px;
+      line-height: 1.7;
+      color: #334155;
+    }
+
+    .tutorial-content h4 {
+      font-size: 14px;
+      font-weight: 700;
+      color: #0f172a;
+      margin: 12px 0 6px 0;
+    }
+
+    .tutorial-content p {
+      margin: 6px 0;
+    }
+
+    .tutorial-content ol, .tutorial-content ul {
+      padding-left: 20px;
+      margin: 6px 0;
+    }
+
+    .tutorial-content li {
+      margin: 4px 0;
+    }
+
+    .tutorial-content code {
+      background: #f1f5f9;
+      color: #e11d48;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: monospace;
+      font-size: 12px;
+    }
+
+    .tutorial-content .tip {
+      background: #eff6ff;
+      border-left: 3px solid #3b82f6;
+      padding: 8px 12px;
+      margin: 10px 0;
+      border-radius: 0 6px 6px 0;
+      font-size: 12px;
+      color: #1e40af;
+    }
+
     /* 定时任务页面 */
     .sched-status-bar {
       display: flex;
@@ -1859,6 +2013,48 @@
       </div>
     </div>
 
+    <!-- 消息推送格式模板配置弹窗 -->
+    <div class="modal-overlay" id="notifyTemplateModal" style="display: none;">
+      <div class="modal modal-lg">
+        <div class="modal-header">
+          <div style="flex: 1; min-width: 0;">
+            <h3 style="display: flex; align-items: center; gap: 8px;">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2.5"><polyline points="4 7 4 4 20 4 20 7"></polyline><line x1="9" y1="20" x2="15" y2="20"></line><line x1="12" y1="4" x2="12" y2="20"></line></svg>
+              <span>消息推送格式模板</span>
+            </h3>
+            <p style="font-size: 12px; color: var(--text-muted); margin-top: 2px; line-height: 1.3;">说明：{ } 中的内容会在实际发送时被替换，\n 代表换行</p>
+          </div>
+          <button class="modal-close" onclick="closeNotifyTemplateModal()">×</button>
+        </div>
+        <div class="modal-body" id="notifyTemplateRowsContainer" style="gap: 12px;">
+          <!-- 动态生成 17 个模板项输入框 -->
+        </div>
+        <div class="modal-footer">
+          <button class="btn-secondary" style="background: #e2e8f0; color: #334155; border: none;" onclick="closeNotifyTemplateModal()">取消</button>
+          <button class="quick-start-btn" style="width: auto; padding: 9px 24px;" onclick="saveNotifyTemplateModal()">保存格式</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 教程详情弹窗 -->
+    <div class="modal-overlay" id="notifyTutorialModal" style="display: none;">
+      <div class="modal modal-lg">
+        <div class="modal-header">
+          <h3 id="notifyTutorialTitle" style="display: flex; align-items: center; gap: 8px;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+            <span>配置教程</span>
+          </h3>
+          <button class="modal-close" onclick="closeNotifyTutorialModal()">×</button>
+        </div>
+        <div class="modal-body">
+          <div id="notifyTutorialBody" class="tutorial-content">正在加载教程...</div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-secondary" style="background: #e2e8f0; color: #334155; border: none; padding: 8px 20px;" onclick="closeNotifyTutorialModal()">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 全新设置视图：还原官方设置页多选项卡 + 原始配置修改 -->
     <div id="view-settings" class="content-view">
       <div class="section-header">
@@ -2188,6 +2384,10 @@
     let sseSource = null;
     let globalConfigValues = {};
     let globalCategories = [];
+    let globalNotifyProviders = [];
+    let globalNotifyTemplateFields = [];
+    let notifyCardsExpandedState = {};
+    let editingNotifyTemplate = {};
     let globalUnknownItems = [];
     let globalInstanceNamesData = {};
     let isAppInitialized = false;
@@ -2866,6 +3066,8 @@
           const data = json.data;
           globalConfigValues = data.values || {};
           globalCategories = data.categories || [];
+          globalNotifyProviders = data.notify_providers || [];
+          globalNotifyTemplateFields = data.notify_template_fields || [];
           globalUnknownItems = data.unknown_items || [];
 
           document.getElementById('configCountBadge').innerText = `(共包含 ${data.total_keys} 项配置)`;
@@ -2894,6 +3096,9 @@
         if (cat.id === 'power') {
           specialCardsTopHtml = createPowerPlanCard(values);
           specialCardsBottomHtml = createInstanceNamesCard(values);
+        } else if (cat.id === 'notify') {
+          specialCardsTopHtml = createNotifyTopCard(values);
+          specialCardsBottomHtml = createNotifyProvidersCards(values);
         }
 
         let fieldsHtml = '';
@@ -2944,7 +3149,6 @@
 
         catBox.innerHTML = `
           ${specialCardsTopHtml}
-          ${specialCardsBottomHtml}
           <div class="setting-group">
             <div class="setting-group-header">
               <h3>常规参数设置</h3>
@@ -2952,6 +3156,7 @@
             </div>
             ${fieldsHtml}
           </div>
+          ${specialCardsBottomHtml}
         `;
         container.appendChild(catBox);
       });
@@ -3010,6 +3215,252 @@
           <div class="plan-pills-list">${listHtml}</div>
         </div>
       `;
+    }
+
+    // 推送分类顶部卡片：消息模板配置
+    function createNotifyTopCard(values) {
+      return `
+        <div class="custom-setting-card">
+          <div class="custom-card-header">
+            <div>
+              <div class="custom-card-title">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2.5"><polyline points="4 7 4 4 20 4 20 7"></polyline><line x1="9" y1="20" x2="15" y2="20"></line><line x1="12" y1="4" x2="12" y2="20"></line></svg>
+                <span>消息推送格式 (notify_template)</span>
+              </div>
+              <div class="custom-card-desc">自定义标题、成功、失败、体力回满与各类副本通关时的消息模版内容</div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <button class="btn-secondary" style="font-size: 12px; padding: 7px 14px; font-weight: 600;" onclick="triggerTestNotify()">测试消息推送</button>
+              <button class="quick-start-btn" style="width: auto; padding: 7px 16px; font-size: 13px;" onclick="openNotifyTemplateModal()">修改格式模板</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // 推送各渠道卡片 HTML（22 种渠道，每个渠道为独立可展开卡片）
+    function createNotifyProvidersCards(values) {
+      if (!globalNotifyProviders || globalNotifyProviders.length === 0) return '';
+
+      let cardsHtml = '<div style="margin-top: 18px; margin-bottom: 8px;"><h3 style="font-size: 15px; font-weight: 700; color: var(--text);">推送渠道配置 (' + globalNotifyProviders.length + ')</h3><p style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">开启对应开关即可启用该渠道推送，点击卡片可展开填写详细参数</p></div>';
+
+      globalNotifyProviders.forEach(p => {
+        const pid = p.id;
+        const enableKey = `notify_${pid}_enable`;
+        const isEnabled = values[enableKey] !== undefined ? !!values[enableKey] : false;
+        const params = p.params || [];
+        const hasParams = params.length > 0;
+        const isOpen = !!notifyCardsExpandedState[pid];
+
+        let paramRowsHtml = '';
+        if (hasParams) {
+          params.forEach(param => {
+            const pKey = `notify_${pid}_${param.name}`;
+            const curVal = values[pKey] !== undefined ? values[pKey] : '';
+            let ctrlHtml = '';
+
+            if (param.type === 'bool') {
+              const bVal = !!curVal;
+              ctrlHtml = `
+                <label class="switch">
+                  <input type="checkbox" data-key="${pKey}" ${bVal ? 'checked' : ''} onchange="onSettingFieldChange('${pKey}', this.checked, true)">
+                  <span class="slider-toggle"></span>
+                </label>
+              `;
+            } else {
+              const strVal = String(curVal === null || curVal === undefined ? '' : curVal);
+              ctrlHtml = `
+                <input type="text" class="input-field" style="width: 260px;" data-key="${pKey}" value="${escapeHtml(strVal)}" oninput="onSettingFieldChange('${pKey}', this.value, false)" onchange="onSettingFieldChange('${pKey}', this.value, true)" placeholder="${escapeHtml(param.title)}">
+              `;
+            }
+
+            paramRowsHtml += `
+              <div class="setting-item" style="padding: 10px 0;">
+                <div>
+                  <div class="setting-label">${escapeHtml(param.title)} <span class="setting-key-tag">${pKey}</span></div>
+                  <div class="setting-desc">${escapeHtml(param.description || '')}</div>
+                </div>
+                <div>${ctrlHtml}</div>
+              </div>
+            `;
+          });
+        }
+
+        const imageBadge = p.support_image ? '<span class="badge-image">支持图片</span>' : '';
+        const tutorialBtn = p.has_tutorial ? `<button class="btn-tutorial" onclick="event.stopPropagation(); showNotifyTutorial('${pid}', '${escapeHtml(p.display_name)}')">教程</button>` : '';
+        const arrowSvg = hasParams ? `
+          <div class="expand-arrow">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </div>
+        ` : '';
+
+        cardsHtml += `
+          <div class="expandable-card ${isOpen ? 'open' : ''}" id="notifyCard-${pid}">
+            <div class="expandable-header" onclick="${hasParams ? `toggleNotifyCard('${pid}')` : ''}">
+              <div class="expandable-header-left">
+                <div class="expandable-title">
+                  <span>${escapeHtml(p.display_name)}</span>
+                  ${imageBadge}
+                  <span class="setting-key-tag" style="margin-left: 4px;">${enableKey}</span>
+                </div>
+                <div class="expandable-desc">${escapeHtml(p.description || '')}</div>
+              </div>
+              <div class="expandable-header-right">
+                ${tutorialBtn}
+                <label class="switch" onclick="event.stopPropagation();">
+                  <input type="checkbox" data-key="${enableKey}" ${isEnabled ? 'checked' : ''} onchange="onSettingFieldChange('${enableKey}', this.checked, true)">
+                  <span class="slider-toggle"></span>
+                </label>
+                ${arrowSvg}
+              </div>
+            </div>
+            ${hasParams ? `<div class="expandable-body">${paramRowsHtml}</div>` : ''}
+          </div>
+        `;
+      });
+
+      return cardsHtml;
+    }
+
+    function toggleNotifyCard(pid) {
+      notifyCardsExpandedState[pid] = !notifyCardsExpandedState[pid];
+      const card = document.getElementById(`notifyCard-${pid}`);
+      if (card) {
+        if (notifyCardsExpandedState[pid]) {
+          card.classList.add('open');
+        } else {
+          card.classList.remove('open');
+        }
+      }
+    }
+
+    // 教程弹窗
+    async function showNotifyTutorial(providerId, displayName) {
+      const modal = document.getElementById('notifyTutorialModal');
+      const title = document.getElementById('notifyTutorialTitle');
+      const body = document.getElementById('notifyTutorialBody');
+      if (!modal || !body) return;
+
+      if (title) {
+        title.innerHTML = `
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          <span>${escapeHtml(displayName)} 配置教程</span>
+        `;
+      }
+      body.innerHTML = '<div style="padding: 20px; text-align: center; color: var(--text-muted);">正在加载教程内容...</div>';
+      modal.style.display = 'flex';
+
+      try {
+        const res = await fetch(`/api/notify/tutorial/${encodeURIComponent(providerId)}`);
+        const json = await res.json();
+        if (json.code === 0 && json.data && json.data.tutorial_html) {
+          body.innerHTML = json.data.tutorial_html;
+        } else {
+          body.innerHTML = `<p style="color: var(--text-muted);">${escapeHtml(json.message || '暂无该渠道的详细教程')}</p>`;
+        }
+      } catch (e) {
+        body.innerHTML = `<p style="color: #ef4444;">加载教程失败: ${escapeHtml(String(e))}</p>`;
+      }
+    }
+
+    function closeNotifyTutorialModal() {
+      const modal = document.getElementById('notifyTutorialModal');
+      if (modal) modal.style.display = 'none';
+    }
+
+    // 消息格式模板弹窗
+    function openNotifyTemplateModal() {
+      const modal = document.getElementById('notifyTemplateModal');
+      const container = document.getElementById('notifyTemplateRowsContainer');
+      if (!modal || !container) return;
+
+      const raw = globalConfigValues.notify_template || {};
+      editingNotifyTemplate = (typeof raw === 'object' && raw !== null) ? JSON.parse(JSON.stringify(raw)) : {};
+
+      const fields = (globalNotifyTemplateFields && globalNotifyTemplateFields.length > 0)
+        ? globalNotifyTemplateFields
+        : [
+            { key: 'Title', label: '通知标题', desc: '各推送消息的总标题' },
+            { key: 'TestMessage', label: '测试消息内容', desc: '测试消息正文' }
+          ];
+
+      let rowsHtml = '';
+      fields.forEach(f => {
+        const curVal = editingNotifyTemplate[f.key] !== undefined ? String(editingNotifyTemplate[f.key]) : '';
+        // 显示时把实际换行符转为字面值 \n，方便单行输入
+        const displayVal = curVal.replace(/\n/g, '\\n');
+        rowsHtml += `
+          <div class="setting-item" style="padding: 10px 0;">
+            <div style="flex: 1; min-width: 0;">
+              <div class="setting-label">${escapeHtml(f.label)} <span class="setting-key-tag">${escapeHtml(f.key)}</span></div>
+              <div class="setting-desc">${escapeHtml(f.desc || '')}</div>
+            </div>
+            <div style="flex: 1; max-width: 55%; display: flex; justify-content: flex-end;">
+              <input type="text" class="input-field" style="width: 100%;" id="notifyTplInput_${f.key}" value="${escapeHtml(displayVal)}" placeholder="模板内容...">
+            </div>
+          </div>
+        `;
+      });
+
+      container.innerHTML = rowsHtml;
+      modal.style.display = 'flex';
+    }
+
+    function closeNotifyTemplateModal() {
+      const modal = document.getElementById('notifyTemplateModal');
+      if (modal) modal.style.display = 'none';
+    }
+
+    async function saveNotifyTemplateModal() {
+      const fields = globalNotifyTemplateFields || [];
+      const updated = {};
+      fields.forEach(f => {
+        const input = document.getElementById(`notifyTplInput_${f.key}`);
+        if (input) {
+          // 将字面量 \n 还原为实际换行
+          updated[f.key] = input.value.replace(/\\n/g, '\n');
+        } else if (editingNotifyTemplate[f.key] !== undefined) {
+          updated[f.key] = editingNotifyTemplate[f.key];
+        }
+      });
+
+      try {
+        const res = await fetch('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ notify_template: updated })
+        });
+        const json = await res.json();
+        if (json.code === 0) {
+          showToast('推送格式模板保存成功');
+          globalConfigValues.notify_template = updated;
+          closeNotifyTemplateModal();
+        } else {
+          showToast(`保存失败: ${json.message}`);
+        }
+      } catch (e) {
+        showToast(`网络异常: ${e}`);
+      }
+    }
+
+    // 触发官方测试消息推送（启动 notify 任务）
+    async function triggerTestNotify() {
+      showToast('正在下发测试推送任务...');
+      try {
+        const res = await fetch('/api/tasks/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ task: 'notify' })
+        });
+        const json = await res.json();
+        if (json.code === 0) {
+          showToast('测试推送任务已启动，请留意接收端消息');
+        } else {
+          showToast(`启动失败: ${json.message}`);
+        }
+      } catch (e) {
+        showToast(`请求异常: ${e}`);
+      }
     }
 
     // 副本名称设置卡片 HTML
