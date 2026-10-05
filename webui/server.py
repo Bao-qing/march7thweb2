@@ -10,8 +10,8 @@ from .core.config import (
     get_assistant_dir, detect_assistant_mode, build_dir_info
 )
 from .core.auth import (
-    is_auth_enabled, verify_password, create_session,
-    verify_token, destroy_session, extract_token_from_request
+    is_auth_enabled, verify_password,
+    verify_token, extract_token_from_request
 )
 from .core.yaml_config import (
     load_march7th_config, save_march7th_config,
@@ -95,20 +95,16 @@ async def handle_auth_login(request: web.Request):
     if not verify_password(password):
         return web.json_response({"code": 1, "message": "访问密码错误，拒绝登录"}, status=401)
 
-    token = create_session()
-    cfg = load_webui_config()
-    days = int(cfg.get("session_days") or 7)
+    # 密码直签直用：Token 即密码本身
     resp = web.json_response({
         "code": 0,
         "message": "登录成功",
-        "data": {"token": token}
+        "data": {"token": password}
     })
-    resp.set_cookie("m7a_session", token, max_age=days * 86400, httponly=True, path="/")
+    resp.set_cookie("m7a_session", password, max_age=30 * 86400, path="/")
     return resp
 
 async def handle_auth_logout(request: web.Request):
-    token = extract_token_from_request(request.headers, request.cookies, request.query)
-    destroy_session(token)
     resp = web.json_response({"code": 0, "message": "已安全退出登录"})
     resp.del_cookie("m7a_session", path="/")
     return resp
