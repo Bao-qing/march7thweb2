@@ -12,15 +12,9 @@ def get_configured_password() -> str:
     return str(cfg.get("password") or "").strip()
 
 def is_auth_enabled() -> bool:
-    """判断当前是否需要密码认证（配置了密码即需要认证）"""
-    if os.environ.get("MARCH7TH_WEBUI_PASSWORD"):
-        return True
-    cfg = load_webui_config()
-    # 只要设置了密码，且 auth_enabled 不为 False，就要求密码认证
-    pwd = str(cfg.get("password") or "").strip()
-    if not pwd:
-        return False
-    return bool(cfg.get("auth_enabled", True))
+    """判断当前是否需要密码认证：只要配置了访问密码，就强制要求认证，严防绕过"""
+    configured = get_configured_password()
+    return bool(configured)
 
 def verify_password(password: str) -> bool:
     """验证输入的密码是否与配置相符"""
