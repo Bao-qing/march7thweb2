@@ -65,8 +65,26 @@ class ProcessManager:
         self.lock = asyncio.Lock()
         self.on_task_finished_callbacks: List[Callable] = []
 
+    def _is_alive(self) -> bool:
+        """精准检测当前任务进程在操作系统中是否真实存活"""
+        if self.process is None:
+            return False
+        if self.process.returncode is not None:
+            return False
+        try:
+            return psutil.pid_exists(self.process.pid)
+        except Exception:
+            return False
+
     def get_status(self) -> Dict[str, Any]:
-        is_running = self.process is not None and self.process.returncode is None
+        alive = self._is_alive()
+        # 实时存活兜底：若进程在操作系统中已死亡但状态变量尚未清理，立即解除
+        if self.process is not None and not alive:
+            self.process = None
+            self.current_task = None
+            self.start_time = None
+
+        is_running = alive
         duration = int(time.time() - self.start_time) if (is_running and self.start_time) else 0
         assistant_dir = get_assistant_dir()
         return {
@@ -117,16 +135,29 @@ class ProcessManager:
     async def start_task(self, task_name: str = "main", extra_args: List[str] = None) -> Tuple[bool, str]:
         """异步拉起三月七小助手进程执行指定任务"""
         async with self.lock:
-            if self.process and self.process.returncode is None:
-                return False, f"已有任务 [{self.current_task}] 正在运行中，请先停止该任务"
+            if self.process is not None:
+                if not self._is_alive():
+                    # 旧进程已不在运行，自动重置清理，避免状态锁死
+                    self.process = None
+                    self.current_task = None
+                    self.start_time = None
+                else:
+                    return False, f"已有任务 [{self.current_task}] 正在运行中，请先停止该任务"
 
             cfg = load_webui_config()
             self.max_logs = int(cfg.get("max_logs") or 3000)
             assistant_dir = get_assistant_dir()
+            runner_py = os.path.join(assistant_dir, "web", "runner.py")
             exe_path = get_assistant_exe(assistant_dir)
             main_py = get_assistant_main_py(assistant_dir)
 
-            if os.path.isfile(exe_path):
+            # 优先使用专为无头任务执行设计的 web/runner.py，其次使用可执行文件，再次使用 main.py
+            if os.path.isfile(runner_py):
+                python_exe = get_assistant_python(assistant_dir)
+                cmd = [python_exe, runner_py]
+                if task_name:
+                    cmd.append(task_name)
+            elif os.path.isfile(exe_path):
                 cmd = [exe_path]
                 if task_name:
                     cmd.append(task_name)
@@ -136,7 +167,7 @@ class ProcessManager:
                 if task_name:
                     cmd.append(task_name)
             else:
-                msg = f"未在目录 {assistant_dir} 中找到 main.py 或 March7th Assistant.exe，请检查小助手目录配置！"
+                msg = f"未在目录 {assistant_dir} 中找到 web/runner.py 或 main.py 或 March7th Assistant.exe，请检查小助手目录配置！"
                 await self.broadcast_log(msg, "error")
                 return False, msg
 
@@ -152,6 +183,9 @@ class ProcessManager:
             env["PYTHONIOENCODING"] = "utf-8"
             env["PYTHONUNBUFFERED"] = "1"
             env["GIT_TERMINAL_PROMPT"] = "0"
+            # 关键环境变量：通知小助手处于无头管理模式，跳过 pause_on_error / pause_on_success 等 input("按回车继续") 阻塞
+            env["MARCH7TH_GUI_STARTED"] = "true"
+            env["MARCH7TH_DOCKER_STARTED"] = "true"
 
             try:
                 self.process = await asyncio.create_subprocess_exec(
@@ -171,20 +205,33 @@ class ProcessManager:
                 return False, err_msg
 
     async def _monitor_process(self):
-        """后台监控子进程输出并等待其结束"""
+        """后台监控子进程输出并等待其结束（绝不死等管道流 EOF）"""
         task_name = self.current_task or "main"
         start_t = self.start_time or time.time()
         proc = self.process
 
         stdout_task = asyncio.create_task(self._read_stream(proc.stdout, "stdout"))
         stderr_task = asyncio.create_task(self._read_stream(proc.stderr, "stderr"))
-        await asyncio.gather(stdout_task, stderr_task)
-        ret_code = await proc.wait()
+
+        # 核心修复：优先等待进程本身退出（无论管道是否被孙子进程继承，进程结束即代表任务完成）
+        try:
+            ret_code = await proc.wait()
+        except Exception as e:
+            ret_code = -1
+            print(f"[ProcessManager] 等待进程退出异常: {e}")
+
+        # 给流读取任务最多 1.5 秒收取剩余缓冲区日志，超时直接取消流任务，杜绝卡死
+        try:
+            await asyncio.wait_for(asyncio.gather(stdout_task, stderr_task, return_exceptions=True), timeout=1.5)
+        except (asyncio.TimeoutError, Exception):
+            stdout_task.cancel()
+            stderr_task.cancel()
 
         duration = int(time.time() - start_t)
         status_text = "成功完成" if ret_code == 0 else f"退出码 {ret_code}"
         await self.broadcast_log(f"=== [系统] 任务 [{task_name}] 执行完毕，状态: {status_text} (总耗时: {duration}秒) ===", "system")
 
+        # 立即解除运行中标记与变量占用
         self.process = None
         self.current_task = None
         self.start_time = None
