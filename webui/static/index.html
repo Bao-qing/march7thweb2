@@ -750,7 +750,19 @@
       color: #0f172a;
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 8px;
+      word-break: break-all;
+    }
+
+    .raw-key-name {
+      word-break: break-all;
+      min-width: 0;
+      line-height: 1.4;
+    }
+
+    .raw-input-ctrl {
+      width: 220px;
     }
 
     .raw-type-tag {
@@ -1703,6 +1715,96 @@
 
       #view-settings {
         padding-bottom: 90px;
+      }
+
+      /* 高级/原始配置项移动端深度适配：彻底解决输入框把设置项挤没的问题 */
+      .raw-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+      }
+
+      .raw-toolbar input {
+        width: 100% !important;
+        box-sizing: border-box;
+      }
+
+      .raw-toolbar button {
+        width: 100%;
+        padding: 9px 14px;
+        justify-content: center;
+      }
+
+      .raw-card-list {
+        max-height: calc(100vh - 240px);
+        padding-right: 0;
+      }
+
+      /* 原始配置卡片移动端智能分流：输入框类上下两层展开，绝不挤压键名 */
+      .raw-item-card.raw-card-input {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        padding: 14px;
+      }
+
+      .raw-item-card.raw-card-input .raw-item-info {
+        width: 100%;
+        overflow: visible;
+      }
+
+      .raw-item-card.raw-card-input .raw-key {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+      }
+
+      .raw-item-card.raw-card-input .raw-key-name {
+        flex: 1;
+        font-size: 13px;
+        font-weight: 700;
+        word-break: break-all;
+        color: #0f172a;
+      }
+
+      .raw-item-card.raw-card-input .raw-item-control {
+        width: 100% !important;
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .raw-item-card.raw-card-input .raw-item-control input {
+        flex: 1 !important;
+        width: auto !important;
+        min-width: 0 !important;
+        box-sizing: border-box;
+      }
+
+      .raw-item-card.raw-card-input .raw-item-control .btn-save-sm {
+        flex-shrink: 0;
+        padding: 7px 16px;
+        font-size: 13px;
+      }
+
+      /* 纯开关项卡片保持紧凑两端对齐 */
+      .raw-item-card.raw-card-bool {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 14px;
+      }
+
+      .raw-item-card.raw-card-bool .raw-item-info {
+        flex: 1;
+        padding-right: 12px;
+      }
+
+      .raw-item-card.raw-card-bool .raw-item-control {
+        flex-shrink: 0;
       }
 
       .save-bar {
@@ -3844,6 +3946,9 @@
       card.className = 'raw-item-card';
       card.dataset.key = key;
 
+      card.className = `raw-item-card ${valType === 'bool' ? 'raw-card-bool' : 'raw-card-input'}`;
+      card.dataset.key = key;
+
       const valType = (val === null) ? 'null' : (typeof val === 'boolean' ? 'bool' : (typeof val === 'number' ? (Number.isInteger(val) ? 'int' : 'float') : (Array.isArray(val) ? 'list' : (typeof val === 'object' ? 'dict' : 'str'))));
 
       let controlHtml = '';
@@ -3856,18 +3961,18 @@
         `;
       } else if (valType === 'int' || valType === 'float') {
         controlHtml = `
-          <input type="number" id="raw_ctrl_${key}" class="input-field" style="width: 130px;" value="${val}">
+          <input type="number" id="raw_ctrl_${key}" class="input-field raw-input-ctrl" value="${val}">
           <button class="btn-save-sm" onclick="saveRawInput('${key}', 'number')">修改</button>
         `;
       } else if (valType === 'list' || valType === 'dict') {
         const jsonStr = JSON.stringify(val);
         controlHtml = `
-          <input type="text" id="raw_ctrl_${key}" class="input-field" style="width: 240px; font-family: monospace;" value="${escapeHtml(jsonStr)}">
+          <input type="text" id="raw_ctrl_${key}" class="input-field raw-input-ctrl font-mono" value="${escapeHtml(jsonStr)}">
           <button class="btn-save-sm" onclick="saveRawInput('${key}', '${valType}')">修改</button>
         `;
       } else {
         controlHtml = `
-          <input type="text" id="raw_ctrl_${key}" class="input-field" style="width: 220px;" value="${escapeHtml(String(val || ''))}">
+          <input type="text" id="raw_ctrl_${key}" class="input-field raw-input-ctrl" value="${escapeHtml(String(val || ''))}">
           <button class="btn-save-sm" onclick="saveRawInput('${key}', 'str')">修改</button>
         `;
       }
@@ -3875,7 +3980,7 @@
       card.innerHTML = `
         <div class="raw-item-info">
           <div class="raw-key">
-            <span>${key}</span>
+            <span class="raw-key-name">${key}</span>
             <span class="raw-type-tag">${valType}</span>
           </div>
         </div>
