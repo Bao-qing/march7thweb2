@@ -3943,13 +3943,10 @@
 
     function createRawItemCard(key, val) {
       const card = document.createElement('div');
-      card.className = 'raw-item-card';
-      card.dataset.key = key;
-
-      card.className = `raw-item-card ${valType === 'bool' ? 'raw-card-bool' : 'raw-card-input'}`;
       card.dataset.key = key;
 
       const valType = (val === null) ? 'null' : (typeof val === 'boolean' ? 'bool' : (typeof val === 'number' ? (Number.isInteger(val) ? 'int' : 'float') : (Array.isArray(val) ? 'list' : (typeof val === 'object' ? 'dict' : 'str'))));
+      card.className = `raw-item-card ${valType === 'bool' ? 'raw-card-bool' : 'raw-card-input'}`;
 
       let controlHtml = '';
       if (valType === 'bool') {
