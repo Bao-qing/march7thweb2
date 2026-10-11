@@ -3299,28 +3299,38 @@
           if (curVerEl) curVerEl.innerText = d.current_version || '未知';
           if (latVerEl) latVerEl.innerText = d.latest_version || d.current_version || '未知';
 
+          const canUpdate = !!d.is_git_repo ||
+            ((document.getElementById('webui_cfg_update_command')?.value || '').trim().length > 0);
+          const srcTxt = d.repo
+            ? `<span style="color: #94a3b8;"> · 来源 ${escapeHtml(d.repo)}${d.assistant_dir ? ' · 检查目录 ' + escapeHtml(d.assistant_dir) : ''}</span>`
+            : '';
+
           if (d.has_update) {
-            const behindTxt = d.behind ? `（落后 ${d.behind} 个提交）` : '';
+            const releaseLink = (d.release_url && /^https:\/\//i.test(d.release_url))
+              ? ` <a href="${escapeHtml(d.release_url)}" target="_blank" rel="noopener" style="color: #0284c7;">更新内容</a>`
+              : '';
             if (statusEl) {
               statusEl.innerHTML = `<span style="color: #ef4444; font-weight: 600;">发现新版本 ${escapeHtml(d.latest_version)}！</span>` +
-                `<span style="color: #64748b;">${behindTxt}</span>` +
-                (d.is_git_repo ? '（可直接点击右侧按钮拉取更新）' : '（当前环境非 Git 仓库）');
+                releaseLink +
+                (canUpdate ? '（点击右侧按钮执行更新）' : '（未配置更新方式，请填写自定义更新命令）') +
+                srcTxt;
             }
-            if (gitPullBtn && d.is_git_repo) {
+            if (gitPullBtn && canUpdate) {
               gitPullBtn.style.display = 'inline-block';
+            } else if (gitPullBtn) {
+              gitPullBtn.style.display = 'none';
             }
             if (!silent) showToast(`发现新版本: ${d.latest_version}`);
           } else if (d.error) {
-            // 检测本身失败（网络不可达、非 Git 部署等），不能谎报“已是最新”
+            // 检测本身失败（网络不可达、GitHub 限流等），不能谎报“已是最新”
             if (statusEl) {
-              statusEl.innerHTML = `<span style="color: #f59e0b;">无法检测更新：${escapeHtml(d.error)}</span>`;
+              statusEl.innerHTML = `<span style="color: #f59e0b;">无法检测更新：${escapeHtml(d.error)}</span>` + srcTxt;
             }
             if (gitPullBtn) gitPullBtn.style.display = 'none';
             if (!silent) showToast(`无法检测更新：${d.error}`);
           } else {
             if (statusEl) {
-              statusEl.innerHTML = `<span style="color: #10b981;">当前已是最新版本</span>` +
-                (d.is_git_repo ? ' · Git 仓库就绪' : '');
+              statusEl.innerHTML = `<span style="color: #10b981;">当前已是最新版本</span>` + srcTxt;
             }
             if (gitPullBtn) gitPullBtn.style.display = 'none';
             if (!silent) showToast('当前已是最新版本');

@@ -1,5 +1,7 @@
 import os
+import re
 import asyncio
+import aiohttp
 from typing import Dict, Any, List, Tuple
 from .config import get_assistant_dir, load_webui_config, read_assistant_version
 from .process_manager import process_manager
@@ -15,6 +17,70 @@ _GIT_ENV_OVERRIDES = {
     "LANG": "C",
     "PYTHONIOENCODING": "utf-8",
 }
+
+# 版本基准：官方仓库的 GitHub Release（与官方 GUI 的检查更新同源）
+UPDATE_REPO = "moesnow/March7thAssistant"
+GITHUB_RELEASE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
+
+# 匹配 v2026.10.3 / 2026.10.3 / v2026.9.26-beta 之类
+_VERSION_RE = re.compile(r"^[vV]?(\d+(?:\.\d+)*)(?:[-+](.+))?$")
+
+def parse_version(text: str) -> Tuple[Tuple[int, ...], str]:
+    """解析版本号为 (数字段元组, 预发布标识)。无法解析时返回 ((), "")。"""
+    m = _VERSION_RE.match(str(text or "").strip())
+    if not m:
+        return (), ""
+    return tuple(int(x) for x in m.group(1).split(".")), (m.group(2) or "")
+
+def compare_versions(a: str, b: str) -> int:
+    """比较版本号：a>b 返回 1，a<b 返回 -1，相等或无法解析返回 0。"""
+    nums_a, pre_a = parse_version(a)
+    nums_b, pre_b = parse_version(b)
+    if not nums_a or not nums_b:
+        return 0
+
+    width = max(len(nums_a), len(nums_b))
+    va = nums_a + (0,) * (width - len(nums_a))
+    vb = nums_b + (0,) * (width - len(nums_b))
+    if va != vb:
+        return 1 if va > vb else -1
+
+    # 数字段相同：带预发布后缀的低于正式版（1.0-beta < 1.0）
+    if bool(pre_a) != bool(pre_b):
+        return -1 if pre_a else 1
+    if pre_a != pre_b:
+        return 1 if pre_a > pre_b else -1
+    return 0
+
+async def _fetch_latest_release() -> Dict[str, Any]:
+    """查询官方仓库最新 release（不含预发布版）。失败时返回 {"error": ...}。"""
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "March7thAssistant-WebUI",
+    }
+    timeout = aiohttp.ClientTimeout(total=20)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.get(GITHUB_RELEASE_API, headers=headers) as resp:
+            if resp.status == 404:
+                return {"error": f"官方仓库没有可用的 release（{UPDATE_REPO}）"}
+            if resp.status == 403:
+                return {"error": "GitHub API 访问受限（可能触发速率限制），请稍后再试"}
+            if resp.status != 200:
+                return {"error": f"GitHub API 返回 HTTP {resp.status}"}
+            data = await resp.json(content_type=None)
+
+    if not isinstance(data, dict):
+        return {"error": "GitHub 返回内容格式异常"}
+    tag = str(data.get("tag_name") or "").strip()
+    if not tag:
+        return {"error": "GitHub 返回的 release 缺少 tag_name"}
+    return {
+        "tag": tag,
+        "note": str(data.get("body") or "").strip(),
+        "url": str(data.get("html_url") or ""),
+        "published_at": str(data.get("published_at") or ""),
+        "prerelease": bool(data.get("prerelease")),
+    }
 
 async def _run_git(args: List[str], cwd: str, timeout: float = 60.0) -> Tuple[int, str, str]:
     """执行 git 子命令，返回 (退出码, stdout, stderr)。"""
@@ -155,125 +221,52 @@ async def run_update() -> Tuple[bool, str]:
     return await run_git_pull()
 
 async def check_update_info() -> Dict[str, Any]:
-    """检测三月七小助手是否有可拉取的上游更新。
+    """检测三月七小助手是否有官方新版本。
 
-    注意：必须先 `git fetch` 再比较。只跑 `git status` 只会拿本地那份陈旧的
-    跟踪引用做比较，除非别处刚好 fetch 过，否则永远报告“已是最新”。
-    另外 fetch 必须跟着分支真实配置的上游远端走（上游未必叫 origin），
-    否则会去拉一个与比较对象无关的远端，同样永远“落后 0”。
-    版本号与提交数均用 rev-list / show 等与语言环境无关的方式获取。
+    版本基准为官方仓库的 GitHub Release（与官方 GUI 的检查更新同源），
+    本地版本读 assets/config/version.txt。
+    刻意不依赖本地 git 上游：fork 部署的上游往往停在旧版本，靠 git 永远看不到官方发布。
     """
     assistant_dir = get_assistant_dir()
-    is_git = _is_git_repo(assistant_dir)
     current_ver = read_assistant_version(assistant_dir)
 
     info: Dict[str, Any] = {
         "current_version": current_ver,
         "latest_version": current_ver,
         "has_update": False,
-        "behind": 0,
         "release_note": "",
-        "is_git_repo": is_git,
+        "release_url": "",
+        "published_at": "",
+        "repo": UPDATE_REPO,
+        "assistant_dir": assistant_dir,
+        "is_git_repo": _is_git_repo(assistant_dir),
         "error": None,
     }
 
-    if not is_git:
-        info["error"] = "当前小助手不是 Git 仓库部署，无法比对上游版本（安装包部署请手动更新）"
-        return info
-
-    # 1) 先确定上游分支及其所属远端。
-    #    必须跟着分支真实配置的 upstream 走：上游未必叫 origin（例如 fork 别名 mine），
-    #    写死 fetch origin 会去拉一个与比较对象无关的远端，结果永远“落后 0”。
-    code, out, _ = await _run_git(
-        ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-        assistant_dir, timeout=15.0
-    )
-    upstream = out.strip() if code == 0 else ""
-    remote = ""
-    if upstream:
-        # 远端名以 branch.<name>.remote 为准（远端名自身可能含斜杠）
-        code, branch, _ = await _run_git(["rev-parse", "--abbrev-ref", "HEAD"], assistant_dir, timeout=15.0)
-        if code == 0 and branch.strip():
-            c, r, _ = await _run_git(
-                ["config", "--get", f"branch.{branch.strip()}.remote"], assistant_dir, timeout=15.0
-            )
-            if c == 0:
-                remote = r.strip()
-        if not remote or remote == ".":
-            # 回退：从上游引用名里取第一段（"mine/main" -> "mine"）
-            first = upstream.split("/", 1)[0]
-            remote = "" if first == upstream else first
-
-    # 2) 拉取该远端最新引用（只更新远端跟踪引用，不触碰工作区与本地分支）。
-    #    没有上游配置时不带远端参数，git 默认取 origin。
-    fetch_args = ["fetch", "--prune", "--no-tags", "--quiet"]
-    if remote:
-        fetch_args.append(remote)
     try:
-        code, _, err = await _run_git(fetch_args, assistant_dir, timeout=60.0)
+        release = await _fetch_latest_release()
     except asyncio.TimeoutError:
-        info["error"] = "连接远端超时（60 秒），请检查网络或 Git 代理配置"
+        info["error"] = "连接 GitHub 超时（20 秒），请检查网络或代理设置"
         return info
-    except FileNotFoundError:
-        info["error"] = "系统中未找到 git 命令，请确认已安装 Git 并配置到环境变量 PATH 中"
+    except aiohttp.ClientError as e:
+        info["error"] = f"访问 GitHub 失败: {e}"
         return info
     except Exception as e:
-        info["error"] = f"执行 git fetch 异常: {e}"
+        info["error"] = f"检查更新异常: {e}"
         return info
 
-    if code != 0:
-        info["error"] = f"git fetch 失败：{(err.strip() or '未知错误')[:200]}"
+    if release.get("error"):
+        info["error"] = release["error"]
         return info
 
-    # 3) 上游未配置时，回退到缺省的 origin/*
-    if not upstream:
-        for candidate in ("origin/HEAD", "origin/main", "origin/master"):
-            c, _, _ = await _run_git(["rev-parse", "--verify", "--quiet", candidate], assistant_dir, timeout=15.0)
-            if c == 0:
-                upstream = candidate
-                break
-    if not upstream:
-        info["error"] = "无法确定上游分支（本地分支未设置 upstream）"
-        return info
-    info["upstream"] = upstream
+    tag = release["tag"]
+    info["latest_version"] = tag
+    info["release_note"] = (release.get("note") or "")[:2000]
+    info["release_url"] = release.get("url") or ""
+    info["published_at"] = release.get("published_at") or ""
 
-    # 4) 落后的提交数
-    code, out, err = await _run_git(["rev-list", "--count", f"HEAD..{upstream}"], assistant_dir, timeout=15.0)
-    if code != 0:
-        info["error"] = f"git rev-list 失败：{(err.strip() or '未知错误')[:200]}"
-        return info
-    try:
-        behind = int(out.strip())
-    except ValueError:
-        behind = 0
-
-    info["behind"] = behind
-    if behind <= 0:
-        return info
-
-    info["has_update"] = True
-
-    # 5) 上游版本号：优先直接读上游提交里的 version.txt
-    upstream_ver = ""
-    code, out, _ = await _run_git(
-        ["show", f"{upstream}:assets/config/version.txt"], assistant_dir, timeout=15.0
-    )
-    if code == 0 and out.strip():
-        upstream_ver = out.strip().splitlines()[0].strip()
-
-    if upstream_ver and upstream_ver != current_ver:
-        info["latest_version"] = upstream_ver
-    else:
-        # 版本号未变（例如只有 CI/文档提交），退回用提交数表达
-        info["latest_version"] = f"{current_ver} (+{behind} 个提交)"
-
-    # 6) 更新说明：上游新增提交标题
-    code, out, _ = await _run_git(
-        ["log", "--oneline", "--no-decorate", f"HEAD..{upstream}"], assistant_dir, timeout=15.0
-    )
-    if code == 0:
-        lines = [line.strip() for line in out.splitlines() if line.strip()]
-        info["release_note"] = "\n".join(lines[:10])
+    if compare_versions(tag, current_ver) > 0:
+        info["has_update"] = True
 
     return info
 
@@ -285,9 +278,11 @@ async def auto_update_loop():
             cfg = load_webui_config()
             if cfg.get("auto_update_enabled", True):
                 info = await check_update_info()
-                if info.get("has_update") and info.get("is_git_repo"):
+                # 非 Git 部署也可以靠自定义更新命令更新
+                can_update = bool(info.get("is_git_repo")) or bool(str(cfg.get("update_command") or "").strip())
+                if info.get("has_update") and can_update:
                     await process_manager.broadcast_log(
-                        "[自动更新] 检测到远端有更新，自动执行更新...",
+                        f"[自动更新] 检测到新版本 {info.get('latest_version')}，自动执行更新...",
                         "system"
                     )
                     await run_update()
