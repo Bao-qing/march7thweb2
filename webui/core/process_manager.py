@@ -36,19 +36,103 @@ def get_assistant_main_py(base_dir: str = None) -> str:
     base = base_dir or get_assistant_dir()
     return os.path.join(base, "main.py")
 
-# 任务元数据（与前端卡片与选择框保持一致）
+# 任务元数据（按官方 7 大功能模块划分，支持子任务下拉选择）
 TASKS_METADATA = [
-    {"id": "main", "name": "完整运行", "desc": "执行预设的全部日常任务流程", "avatar": "/assets/app/images/March7th.jpg", "role": "三月七", "primary": True},
-    {"id": "routine", "name": "日常", "desc": "执行每日实训及领奖等日常事项", "avatar": "/assets/app/images/JingYuan.jpg", "role": "景元", "primary": True},
-    {"id": "daily", "name": "每日实训", "desc": "仅自动完成每日活跃度实训", "avatar": "/assets/app/images/JingYuan.jpg", "role": "景元", "primary": False},
-    {"id": "power", "name": "清体力", "desc": "根据配置自动刷取指定拟造花萼或遗器副本", "avatar": "/assets/app/images/March7th.jpg", "role": "三月七", "primary": False},
-    {"id": "currencywars", "name": "货币战争", "desc": "货币战争自动化任务执行", "avatar": "/assets/app/images/Yanqing.jpg", "role": "彦卿", "primary": True},
-    {"id": "divergent", "name": "差分宇宙", "desc": "差分宇宙自动化刷取与通关", "avatar": "/assets/app/images/Herta.jpg", "role": "黑塔", "primary": True},
-    {"id": "fight", "name": "锄大地", "desc": "星穹铁道大地图锄大地跑图打怪", "avatar": "/assets/app/images/SilverWolf.jpg", "role": "银狼", "primary": True},
-    {"id": "universe", "name": "模拟宇宙", "desc": "传统模拟宇宙自动化通关", "avatar": "/assets/app/images/Herta.jpg", "role": "黑塔", "primary": False},
-    {"id": "forgottenhall", "name": "混沌回忆", "desc": "混沌回忆挑战与奖励领取", "avatar": "/assets/app/images/Bronya.jpg", "role": "布洛妮娅", "primary": True},
-    {"id": "game", "name": "启动游戏", "desc": "启动游戏（本地客户端或内置云游戏）", "avatar": "/assets/app/images/March7th.jpg", "role": "三月七", "primary": False},
-    {"id": "screen_test", "name": "界面可切换性测试", "desc": "以最短路径遍历游戏各层级界面", "avatar": "/assets/app/images/SilverWolf.jpg", "role": "银狼", "primary": False}
+    {
+        "id": "main",
+        "name": "完整运行",
+        "desc": "执行预设的全部日常任务流程",
+        "avatar": "/assets/app/images/March7th.jpg",
+        "role": "三月七",
+        "primary": True,
+        "sub_tasks": [
+            {"id": "main", "name": "完整运行", "desc": "执行预设的全部日常任务流程"}
+        ]
+    },
+    {
+        "id": "routine",
+        "name": "日常",
+        "desc": "执行每日实训及领奖等日常事项",
+        "avatar": "/assets/app/images/JingYuan.jpg",
+        "role": "景元",
+        "primary": True,
+        "sub_tasks": [
+            {"id": "routine", "name": "日常完整流程", "desc": "每日实训与奖励统一全自动处理"},
+            {"id": "daily", "name": "每日实训", "desc": "仅自动完成每日活跃度实训并领奖"},
+            {"id": "power", "name": "清体力", "desc": "根据配置自动刷取指定副本或遗器"}
+        ]
+    },
+    {
+        "id": "currencywars",
+        "name": "货币战争",
+        "desc": "全新货币战争玩法自动化策略与积分获取",
+        "avatar": "/assets/app/images/Yanqing.jpg",
+        "role": "彦卿",
+        "primary": True,
+        "sub_tasks": [
+            {"id": "currencywars", "name": "货币战争", "desc": "货币战争常规运行一次"},
+            {"id": "currencywarsloop", "name": "货币战争循环", "desc": "货币战争持续循环刷取"},
+            {"id": "currencywarstemp", "name": "货币战争中途接管", "desc": "中途接管当前进行中的对局"}
+        ]
+    },
+    {
+        "id": "divergent",
+        "name": "差分宇宙",
+        "desc": "差分宇宙与传统模拟宇宙全自动通关",
+        "avatar": "/assets/app/images/Herta.jpg",
+        "role": "黑塔",
+        "primary": True,
+        "sub_tasks": [
+            {"id": "divergent", "name": "差分宇宙", "desc": "差分宇宙常规运行一次"},
+            {"id": "divergentloop", "name": "差分宇宙循环", "desc": "差分宇宙自动循环刷取"},
+            {"id": "divergenttemp", "name": "差分宇宙中途接管", "desc": "中途接管差分宇宙对局"},
+            {"id": "universe", "name": "模拟宇宙", "desc": "传统模拟宇宙自动化通关"},
+            {"id": "universe_gui", "name": "模拟宇宙原生界面", "desc": "打开模拟宇宙独立原生窗口"},
+            {"id": "universe_update", "name": "模拟宇宙更新", "desc": "更新模拟宇宙资源与脚本"}
+        ]
+    },
+    {
+        "id": "fight",
+        "name": "锄大地",
+        "desc": "星穹铁道全地图跑图打怪与掉落物收集",
+        "avatar": "/assets/app/images/SilverWolf.jpg",
+        "role": "银狼",
+        "primary": True,
+        "sub_tasks": [
+            {"id": "fight", "name": "锄大地", "desc": "全地图自动跑图打怪"},
+            {"id": "fight_gui", "name": "锄大地原生界面", "desc": "打开锄大地独立原生窗口"},
+            {"id": "fight_update", "name": "锄大地更新", "desc": "更新锄大地地图路线脚本"}
+        ]
+    },
+    {
+        "id": "forgottenhall",
+        "name": "逐光捡金",
+        "desc": "混沌回忆、虚构叙事、末日幻影常驻挑战",
+        "avatar": "/assets/app/images/Bronya.jpg",
+        "role": "布洛妮娅",
+        "primary": True,
+        "sub_tasks": [
+            {"id": "forgottenhall", "name": "混沌回忆", "desc": "自动挑战混沌回忆关卡"},
+            {"id": "purefiction", "name": "虚构叙事", "desc": "自动挑战虚构叙事群怪关卡"},
+            {"id": "apocalyptic", "name": "末日幻影", "desc": "自动挑战末日幻影首领关卡"}
+        ]
+    },
+    {
+        "id": "game",
+        "name": "其他",
+        "desc": "游戏客户端、更新与辅助工具",
+        "avatar": "/assets/app/images/March7th.jpg",
+        "role": "三月七",
+        "primary": False,
+        "sub_tasks": [
+            {"id": "game", "name": "启动游戏", "desc": "启动游戏（本地客户端或内置云游戏）"},
+            {"id": "game_update", "name": "更新游戏", "desc": "通过启动器检查并更新游戏客户端"},
+            {"id": "game_pre_download", "name": "预下载游戏", "desc": "通过启动器预下载新版本游戏资源"},
+            {"id": "notify", "name": "测试消息推送", "desc": "发送一条测试通知到已配置的推送渠道"},
+            {"id": "redemption", "name": "兑换码", "desc": "自动拉取最新官方兑换码并尝试激活"},
+            {"id": "screen_test", "name": "界面可切换性测试", "desc": "以最短路径遍历游戏各层级界面"}
+        ]
+    }
 ]
 
 class ProcessManager:

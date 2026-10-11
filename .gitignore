@@ -45,3 +45,4 @@ webui_config.json
 
 # Local scratch (backups, extracted data)
 scratch/
+.session_cache.json
