@@ -3265,14 +3265,23 @@
           if (latVerEl) latVerEl.innerText = d.latest_version || d.current_version || '未知';
 
           if (d.has_update) {
+            const behindTxt = d.behind ? `（落后 ${d.behind} 个提交）` : '';
             if (statusEl) {
               statusEl.innerHTML = `<span style="color: #ef4444; font-weight: 600;">发现新版本 ${escapeHtml(d.latest_version)}！</span>` +
+                `<span style="color: #64748b;">${behindTxt}</span>` +
                 (d.is_git_repo ? '（可直接点击右侧按钮拉取更新）' : '（当前环境非 Git 仓库）');
             }
             if (gitPullBtn && d.is_git_repo) {
               gitPullBtn.style.display = 'inline-block';
             }
             if (!silent) showToast(`发现新版本: ${d.latest_version}`);
+          } else if (d.error) {
+            // 检测本身失败（网络不可达、非 Git 部署等），不能谎报“已是最新”
+            if (statusEl) {
+              statusEl.innerHTML = `<span style="color: #f59e0b;">无法检测更新：${escapeHtml(d.error)}</span>`;
+            }
+            if (gitPullBtn) gitPullBtn.style.display = 'none';
+            if (!silent) showToast(`无法检测更新：${d.error}`);
           } else {
             if (statusEl) {
               statusEl.innerHTML = `<span style="color: #10b981;">当前已是最新版本</span>` +

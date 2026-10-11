@@ -1,50 +1,71 @@
 import os
 import asyncio
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, List, Tuple
 from .config import get_assistant_dir, load_webui_config, read_assistant_version
 from .process_manager import process_manager
 from .notifier import send_onebot_message
 
+# 强制 git 使用英文输出与禁交互：
+#   - LC_ALL/LANG=C 避免中文 locale 下靠关键词解析输出（旧实现正是因此失效）
+#   - GIT_TERMINAL_PROMPT/GIT_ASKPASS 避免凭据缺失时卡住等待输入
+_GIT_ENV_OVERRIDES = {
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_ASKPASS": "echo",
+    "LC_ALL": "C",
+    "LANG": "C",
+    "PYTHONIOENCODING": "utf-8",
+}
+
+async def _run_git(args: List[str], cwd: str, timeout: float = 60.0) -> Tuple[int, str, str]:
+    """执行 git 子命令，返回 (退出码, stdout, stderr)。"""
+    env = os.environ.copy()
+    env.update(_GIT_ENV_OVERRIDES)
+    proc = await asyncio.create_subprocess_exec(
+        "git", "-c", "safe.directory=*", *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=cwd,
+        env=env
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise
+    except asyncio.CancelledError:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise
+    return proc.returncode, stdout.decode("utf-8", errors="replace"), stderr.decode("utf-8", errors="replace")
+
+def _is_git_repo(path: str) -> bool:
+    """.git 既可能是目录，也可能是 worktree/submodule 的 gitfile，两种都算仓库"""
+    return os.path.exists(os.path.join(path, ".git"))
+
 async def run_git_pull() -> Tuple[bool, str]:
     """在三月七小助手目录安全执行 git pull 以及 submodule 更新"""
     assistant_dir = get_assistant_dir()
-    git_dir = os.path.join(assistant_dir, ".git")
-    if not os.path.isdir(git_dir):
+    if not _is_git_repo(assistant_dir):
         msg = f"目录 {assistant_dir} 不是 Git 仓库，无法执行 git pull"
         await process_manager.broadcast_log(f"[自动更新] {msg}", "stderr")
         return False, msg
 
-    env = os.environ.copy()
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["PYTHONIOENCODING"] = "utf-8"
-
-    cmd = ["git", "-c", "safe.directory=*", "pull"]
     await process_manager.broadcast_log(f"[自动更新] 开始在 {assistant_dir} 执行 git pull 拉取最新代码...", "system")
 
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=assistant_dir,
-            env=env
-        )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=90.0)
-        out_msg = (stdout.decode("utf-8", errors="replace") + "\n" + stderr.decode("utf-8", errors="replace")).strip()
+        code, stdout, stderr = await _run_git(["pull"], assistant_dir, timeout=90.0)
+        out_msg = (stdout + "\n" + stderr).strip()
 
-        if proc.returncode == 0:
+        if code == 0:
             await process_manager.broadcast_log(f"[自动更新] git pull 执行完成:\n{out_msg}", "stdout")
             # 尝试同步子模块
-            sub_cmd = ["git", "-c", "safe.directory=*", "submodule", "update", "--init", "--recursive"]
             try:
-                sub_proc = await asyncio.create_subprocess_exec(
-                    *sub_cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    cwd=assistant_dir,
-                    env=env
-                )
-                await asyncio.wait_for(sub_proc.communicate(), timeout=90.0)
+                await _run_git(["submodule", "update", "--init", "--recursive"], assistant_dir, timeout=90.0)
                 await process_manager.broadcast_log("[自动更新] 子模块同步更新完成", "stdout")
             except Exception as se:
                 await process_manager.broadcast_log(f"[自动更新] 子模块同步跳过: {se}", "stderr")
@@ -57,13 +78,13 @@ async def run_git_pull() -> Tuple[bool, str]:
                 ))
             return True, out_msg or "更新拉取成功"
         else:
-            err = f"git pull 执行失败 (退出码 {proc.returncode}):\n{out_msg}"
+            err = f"git pull 执行失败 (退出码 {code}):\n{out_msg}"
             await process_manager.broadcast_log(f"[自动更新] {err}", "error")
             cfg = load_webui_config()
             if cfg.get("onebot_enabled") and cfg.get("onebot_notify_update", True):
                 asyncio.create_task(send_onebot_message(
                     "【三月七小助手】代码更新失败",
-                    f"git pull 发生异常 (退出码 {proc.returncode})：\n{out_msg}"
+                    f"git pull 发生异常 (退出码 {code})：\n{out_msg}"
                 ))
             return False, err
     except asyncio.TimeoutError:
@@ -80,42 +101,106 @@ async def run_git_pull() -> Tuple[bool, str]:
         return False, err
 
 async def check_update_info() -> Dict[str, Any]:
-    """检测版本更新信息"""
+    """检测三月七小助手是否有可拉取的上游更新。
+
+    注意：必须先 `git fetch` 再比较。只跑 `git status` 只会拿本地那份陈旧的
+    origin/* 跟踪引用做比较，除非别处刚好 fetch 过，否则永远报告“已是最新”。
+    版本号与提交数均用 rev-list / show 等与语言环境无关的方式获取。
+    """
     assistant_dir = get_assistant_dir()
-    is_git = os.path.isdir(os.path.join(assistant_dir, ".git"))
+    is_git = _is_git_repo(assistant_dir)
     current_ver = read_assistant_version(assistant_dir)
 
-    has_update = False
-    latest_ver = current_ver
-    release_note = ""
-    err_msg = None
-
-    if is_git:
-        try:
-            # 异步执行 git remote update 检查上游
-            proc = await asyncio.create_subprocess_exec(
-                "git", "-c", "safe.directory=*", "status", "-uno",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=assistant_dir
-            )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10.0)
-            status_text = stdout.decode("utf-8", errors="replace")
-            if "behind" in status_text.lower() or "可快进" in status_text:
-                has_update = True
-                latest_ver = "最新版本可用"
-                release_note = "远端仓库有更新可拉取"
-        except Exception as e:
-            err_msg = str(e)
-
-    return {
+    info: Dict[str, Any] = {
         "current_version": current_ver,
-        "latest_version": latest_ver,
-        "has_update": has_update,
-        "release_note": release_note,
+        "latest_version": current_ver,
+        "has_update": False,
+        "behind": 0,
+        "release_note": "",
         "is_git_repo": is_git,
-        "error": err_msg
+        "error": None,
     }
+
+    if not is_git:
+        info["error"] = "当前小助手不是 Git 仓库部署，无法比对上游版本（安装包部署请手动更新）"
+        return info
+
+    # 1) 拉取远端最新引用（只更新 origin/* 跟踪引用，不触碰工作区与本地分支）
+    try:
+        code, _, err = await _run_git(
+            ["fetch", "--prune", "--no-tags", "--quiet", "origin"],
+            assistant_dir, timeout=60.0
+        )
+    except asyncio.TimeoutError:
+        info["error"] = "连接远端超时（60 秒），请检查网络或 Git 代理配置"
+        return info
+    except FileNotFoundError:
+        info["error"] = "系统中未找到 git 命令，请确认已安装 Git 并配置到环境变量 PATH 中"
+        return info
+    except Exception as e:
+        info["error"] = f"执行 git fetch 异常: {e}"
+        return info
+
+    if code != 0:
+        info["error"] = f"git fetch 失败：{(err.strip() or '未知错误')[:200]}"
+        return info
+
+    # 2) 确定上游分支（优先用本地分支配置的 upstream，其次常见回退）
+    code, out, _ = await _run_git(
+        ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+        assistant_dir, timeout=15.0
+    )
+    upstream = out.strip() if code == 0 else ""
+    if not upstream:
+        for candidate in ("origin/HEAD", "origin/main", "origin/master"):
+            c, _, _ = await _run_git(["rev-parse", "--verify", "--quiet", candidate], assistant_dir, timeout=15.0)
+            if c == 0:
+                upstream = candidate
+                break
+    if not upstream:
+        info["error"] = "无法确定上游分支（本地分支未设置 upstream）"
+        return info
+    info["upstream"] = upstream
+
+    # 3) 落后的提交数
+    code, out, err = await _run_git(["rev-list", "--count", f"HEAD..{upstream}"], assistant_dir, timeout=15.0)
+    if code != 0:
+        info["error"] = f"git rev-list 失败：{(err.strip() or '未知错误')[:200]}"
+        return info
+    try:
+        behind = int(out.strip())
+    except ValueError:
+        behind = 0
+
+    info["behind"] = behind
+    if behind <= 0:
+        return info
+
+    info["has_update"] = True
+
+    # 4) 上游版本号：优先直接读上游提交里的 version.txt
+    upstream_ver = ""
+    code, out, _ = await _run_git(
+        ["show", f"{upstream}:assets/config/version.txt"], assistant_dir, timeout=15.0
+    )
+    if code == 0 and out.strip():
+        upstream_ver = out.strip().splitlines()[0].strip()
+
+    if upstream_ver and upstream_ver != current_ver:
+        info["latest_version"] = upstream_ver
+    else:
+        # 版本号未变（例如只有 CI/文档提交），退回用提交数表达
+        info["latest_version"] = f"{current_ver} (+{behind} 个提交)"
+
+    # 5) 更新说明：上游新增提交标题
+    code, out, _ = await _run_git(
+        ["log", "--oneline", "--no-decorate", f"HEAD..{upstream}"], assistant_dir, timeout=15.0
+    )
+    if code == 0:
+        lines = [line.strip() for line in out.splitlines() if line.strip()]
+        info["release_note"] = "\n".join(lines[:10])
+
+    return info
 
 async def auto_update_loop():
     """后台定时检查并自动拉取更新"""
