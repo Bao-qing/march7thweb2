@@ -160,15 +160,18 @@ class ProcessManager:
         except Exception:
             return False
 
-    def get_status(self) -> Dict[str, Any]:
+    def is_running(self) -> bool:
+        """对外公开的运行态判断，与 get_status 共用同一套探活口径"""
         alive = self._is_alive()
         # 实时存活兜底：若进程在操作系统中已死亡但状态变量尚未清理，立即解除
         if self.process is not None and not alive:
             self.process = None
             self.current_task = None
             self.start_time = None
+        return alive
 
-        is_running = alive
+    def get_status(self) -> Dict[str, Any]:
+        is_running = self.is_running()
         duration = int(time.time() - self.start_time) if (is_running and self.start_time) else 0
         assistant_dir = get_assistant_dir()
         return {
@@ -333,7 +336,11 @@ class ProcessManager:
     async def stop_task(self) -> Tuple[bool, str]:
         """强制终止当前正在运行的任务进程树"""
         async with self.lock:
-            if not self.process or self.process.returncode is not None:
+            if not self._is_alive():
+                # 进程已退出或从未启动：顺带清理残留状态，避免与 is_running 口径不一致
+                self.process = None
+                self.current_task = None
+                self.start_time = None
                 return False, "当前无正在运行的任务"
 
             pid = self.process.pid

@@ -4,6 +4,7 @@ import hashlib
 import json
 import time
 import asyncio
+import ipaddress
 from typing import Dict, Any, List, Optional, Tuple
 from aiohttp import web
 
@@ -162,6 +163,18 @@ def extract_plain_text(event: Dict[str, Any]) -> str:
         return CQ_CODE_RE.sub("", raw).strip()
 
     return ""
+
+def is_loopback_addr(addr: str) -> bool:
+    """判断地址是否为本地回环（兼容 localhost、127.0.0.0/8 与 IPv6 ::1）"""
+    if not addr:
+        return False
+    text = str(addr).strip().strip("[]").split("%")[0]
+    if text.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(text).is_loopback
+    except ValueError:
+        return False
 
 def verify_signature(secret: str, body_bytes: bytes, signature_header: str) -> bool:
     """校验 OneBot 上报的 HMAC SHA1 签名（X-Signature: sha1=...）"""
@@ -443,14 +456,26 @@ async def process_onebot_event(event: Dict[str, Any], cfg: Dict[str, Any]) -> Op
 
 async def handle_onebot_request(request: web.Request) -> web.Response:
     """处理来自 OneBot 上报的 HTTP POST 请求"""
+    cfg = load_webui_config()
+    secret = str(cfg.get("onebot_server_secret") or "").strip()
+
+    # 未配置签名密钥时只信任本机请求，避免任意可达主机执行 /启动 等控制指令
+    if not secret and not is_loopback_addr(request.remote or ""):
+        return web.Response(
+            text=(
+                "403 Forbidden: 未配置 onebot_server_secret 签名密钥时，仅接受来自本机 (127.0.0.1/::1) 的请求。\n"
+                "如需从其他主机上报，请在 WebUI 设置中配置签名密钥。\n"
+            ),
+            status=403,
+            content_type="text/plain",
+            charset="utf-8"
+        )
+
     if request.method == "GET":
         return web.Response(text="March7th Assistant OneBot Webhook is running.\n", content_type="text/plain", charset="utf-8")
 
     if request.method != "POST":
         return web.Response(text="Method Not Allowed", status=405)
-
-    cfg = load_webui_config()
-    secret = str(cfg.get("onebot_server_secret") or "").strip()
 
     try:
         body_bytes = await request.read()
@@ -489,12 +514,16 @@ class OneBotServerManager:
         cfg = load_webui_config()
         enabled = bool(cfg.get("onebot_server_enabled", False))
         port = int(cfg.get("onebot_server_port") or 5701)
-        host = str(cfg.get("onebot_server_host") or "0.0.0.0").strip()
+        host = str(cfg.get("onebot_server_host") or "127.0.0.1").strip()
+        secret = str(cfg.get("onebot_server_secret") or "").strip()
         return {
             "enabled": enabled,
             "running": self.running,
             "host": self.current_host if self.running else host,
             "port": self.current_port if self.running else port,
+            "secret_configured": bool(secret),
+            # 对外可达却无签名密钥：独立服务会拒绝启动，主端口 webhook 也会拒绝非本机请求
+            "insecure_bind": enabled and not secret and not is_loopback_addr(host),
         }
 
     async def start(self):
@@ -504,9 +533,19 @@ class OneBotServerManager:
                 return
 
             port = int(cfg.get("onebot_server_port") or 5701)
-            host = str(cfg.get("onebot_server_host") or "0.0.0.0").strip()
+            host = str(cfg.get("onebot_server_host") or "127.0.0.1").strip()
+            secret = str(cfg.get("onebot_server_secret") or "").strip()
             if port <= 0:
                 # 端口 <= 0 表示仅使用主 WebUI 端口的 /api/onebot/webhook 接收，不开启独立端口
+                return
+
+            if not secret and not is_loopback_addr(host):
+                # 无签名密钥又对外监听，等于把任务控制权交给任意可达主机，拒绝启动
+                self.running = False
+                print(
+                    f"[OneBotServer] 已拒绝启动：监听地址 {host} 对外可达，但未配置 onebot_server_secret 签名密钥。"
+                    f"请配置签名密钥，或将监听地址改为 127.0.0.1。"
+                )
                 return
 
             if self.running:

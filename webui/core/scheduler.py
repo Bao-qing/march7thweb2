@@ -162,7 +162,7 @@ class Scheduler:
         conflict = task.get("conflict", "skip")
         now = time.time()
 
-        is_running = process_manager.process is not None and process_manager.process.returncode is None
+        is_running = process_manager.is_running()
 
         if is_running:
             if conflict == "skip":

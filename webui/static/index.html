@@ -2633,12 +2633,12 @@
           <div class="setting-item">
             <div>
               <div class="setting-label">监听主机地址 <span class="setting-key-tag">onebot_server_host</span></div>
-              <div class="setting-desc">默认 0.0.0.0（开放局域网/服务器公网），仅本机连接可设为 127.0.0.1</div>
+              <div class="setting-desc">默认 127.0.0.1（仅本机，安全）。监听 0.0.0.0 对外网开放时必须同时配置签名密钥，否则服务将拒绝启动</div>
             </div>
             <div>
               <select id="webui_cfg_onebot_server_host" class="input-field" style="width: 220px;" onchange="saveWebUIOnlyConfig(true)">
-                <option value="0.0.0.0">0.0.0.0 (开放所有网卡/服务器)</option>
                 <option value="127.0.0.1">127.0.0.1 (仅本机安全模式)</option>
+                <option value="0.0.0.0">0.0.0.0 (开放所有网卡/服务器，需配置密钥)</option>
               </select>
             </div>
           </div>
@@ -2646,7 +2646,7 @@
           <div class="setting-item">
             <div>
               <div class="setting-label">签名密钥 Secret <span class="setting-key-tag">onebot_server_secret</span></div>
-              <div class="setting-desc">对应 OneBot 客户端配置的 secret 签名密钥，用于校验请求 X-Signature 鉴权（可选）</div>
+              <div class="setting-desc">对应 OneBot 客户端配置的 secret 签名密钥，用于校验请求 X-Signature 鉴权。留空时仅接受本机 (127.0.0.1) 请求，对外监听必须配置</div>
             </div>
             <div>
               <input type="password" id="webui_cfg_onebot_server_secret" class="input-field" placeholder="可选签名密钥..." style="width: 260px;" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
@@ -3068,7 +3068,7 @@
 
           if (obServerEnable) obServerEnable.checked = !!cfg.onebot_server_enabled;
           if (obServerPort) obServerPort.value = (cfg.onebot_server_port !== undefined) ? cfg.onebot_server_port : 5701;
-          if (obServerHost) obServerHost.value = cfg.onebot_server_host || '0.0.0.0';
+          if (obServerHost) obServerHost.value = cfg.onebot_server_host || '127.0.0.1';
           if (obServerSecret) obServerSecret.value = cfg.onebot_server_secret || '';
           if (obServerPrefix) obServerPrefix.value = (cfg.onebot_server_prefix !== undefined) ? cfg.onebot_server_prefix : '/';
           if (obServerUsers) obServerUsers.value = cfg.onebot_server_allowed_users || '';
@@ -3080,6 +3080,9 @@
             if (st.running) {
               obServerBadge.innerHTML = `<span style="color: #059669;">● 监听中 (${st.host}:${st.port})</span>`;
               obServerBadge.style.background = 'rgba(16, 185, 129, 0.12)';
+            } else if (st.insecure_bind) {
+              obServerBadge.innerHTML = `<span style="color: #dc2626;">⚠ 已拒绝启动：${st.host} 对外可达但未配置签名密钥</span>`;
+              obServerBadge.style.background = 'rgba(220, 38, 38, 0.12)';
             } else if (cfg.onebot_server_enabled && Number(cfg.onebot_server_port) === 0) {
               obServerBadge.innerHTML = `<span style="color: #0284c7;">● 复用主端口 (/api/onebot/webhook)</span>`;
               obServerBadge.style.background = 'rgba(2, 132, 199, 0.12)';
@@ -3150,7 +3153,7 @@
         onebot_notify_schedule: onebotNotifySchedule,
         onebot_server_enabled: document.getElementById('webui_cfg_onebot_server_enabled')?.checked || false,
         onebot_server_port: parseInt(document.getElementById('webui_cfg_onebot_server_port')?.value) || 0,
-        onebot_server_host: document.getElementById('webui_cfg_onebot_server_host')?.value || '0.0.0.0',
+        onebot_server_host: document.getElementById('webui_cfg_onebot_server_host')?.value || '127.0.0.1',
         onebot_server_secret: (document.getElementById('webui_cfg_onebot_server_secret')?.value || '').trim(),
         onebot_server_prefix: (document.getElementById('webui_cfg_onebot_server_prefix')?.value || '/').trim(),
         onebot_server_allowed_users: (document.getElementById('webui_cfg_onebot_server_allowed_users')?.value || '').trim(),

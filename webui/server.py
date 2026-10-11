@@ -64,9 +64,11 @@ async def handle_index(request: web.Request):
 
 async def handle_assets(request: web.Request):
     rel_path = request.match_info.get("path", "").lstrip("/\\")
-    full_path = os.path.abspath(os.path.join(RESOURCES_DIR, rel_path))
-    # 路径防越权检查
-    if not full_path.startswith(os.path.abspath(RESOURCES_DIR)):
+    root = os.path.abspath(RESOURCES_DIR)
+    full_path = os.path.abspath(os.path.join(root, rel_path))
+    # 归一化后按目录边界比较：既挡住 ../ 越权，也避免 resources_xxx 这类同前缀目录被误放行
+    norm_root = os.path.normcase(root) + os.sep
+    if not os.path.normcase(full_path).startswith(norm_root):
         raise web.HTTPForbidden()
     if not os.path.isfile(full_path):
         raise web.HTTPNotFound()
@@ -96,13 +98,21 @@ async def handle_auth_login(request: web.Request):
     if not verify_password(password):
         return web.json_response({"code": 1, "message": "访问密码错误，拒绝登录"}, status=401)
 
+    # 会话有效时长（天）由 session_days 配置决定，限制在 1~365 天
+    days = load_webui_config().get("session_days")
+    try:
+        days = int(days)
+    except (TypeError, ValueError):
+        days = 7
+    days = max(1, min(365, days))
+
     # 密码直签直用：Token 即密码本身
     resp = web.json_response({
         "code": 0,
         "message": "登录成功",
         "data": {"token": password}
     })
-    resp.set_cookie("m7a_session", password, max_age=30 * 86400, path="/")
+    resp.set_cookie("m7a_session", password, max_age=days * 86400, path="/")
     return resp
 
 async def handle_auth_logout(request: web.Request):
@@ -219,7 +229,7 @@ async def handle_instance_names(request: web.Request):
 # ---- 定时任务 API ----
 async def handle_schedules_list(request: web.Request):
     scheduler.refresh_next_runs()
-    is_running = process_manager.process is not None and process_manager.process.returncode is None
+    is_running = process_manager.is_running()
     return web.json_response({
         "code": 0,
         "data": {
@@ -477,7 +487,6 @@ def create_app() -> web.Application:
     app.router.add_post("/api/webui/notify/import_config", handle_notify_import)
 
     app.router.add_get("/api/notify/tutorial/{provider}", handle_notify_tutorial)
-    app.router.add_post("/api/notify/test_task", handle_task_start)
 
     # OneBot Webhook 消息接收路由（支持 /api/onebot/webhook 和 /onebot）
     app.router.add_get("/api/onebot/webhook", handle_onebot_request)
