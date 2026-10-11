@@ -22,6 +22,9 @@ DEFAULT_WEBUI_CONFIG: Dict[str, Any] = {
     "max_logs": 3000,
     "session_days": 7,
     "auto_update_enabled": True,
+    # 自动检查频率，可选 1h / 3h / 6h / 12h / daily（daily 时使用 auto_update_time）
+    "auto_update_interval": "6h",
+    "auto_update_time": "08:00",
     # 自定义更新命令：留空则默认执行 git pull + 子模块更新
     "update_command": "",
     "onebot_enabled": False,

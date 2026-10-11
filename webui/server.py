@@ -335,7 +335,8 @@ async def handle_save_webui_config(request: web.Request):
 
     allowed_keys = (
         "password", "auth_enabled", "host", "port", "max_logs", "session_days",
-        "auto_update_enabled", "update_command", "assistant_dir",
+        "auto_update_enabled", "auto_update_interval", "auto_update_time",
+        "update_command", "assistant_dir",
         "onebot_enabled", "onebot_endpoint",
         "onebot_token", "onebot_user_id", "onebot_group_id", "onebot_notify_update",
         "onebot_notify_schedule",
@@ -365,7 +366,7 @@ async def handle_save_webui_config(request: web.Request):
                 "onebot_endpoint", "onebot_token", "onebot_user_id", "onebot_group_id",
                 "assistant_dir", "host", "onebot_server_host", "onebot_server_secret",
                 "onebot_server_prefix", "onebot_server_allowed_users", "onebot_server_allowed_groups",
-                "update_command"
+                "update_command", "auto_update_interval", "auto_update_time"
             ):
                 updates[k] = str(data[k]).strip()
 

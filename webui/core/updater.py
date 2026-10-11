@@ -2,6 +2,7 @@ import os
 import re
 import asyncio
 import aiohttp
+from datetime import datetime, timedelta
 from typing import Dict, Any, List, Tuple
 from .config import get_assistant_dir, load_webui_config, read_assistant_version
 from .process_manager import process_manager
@@ -270,8 +271,36 @@ async def check_update_info() -> Dict[str, Any]:
 
     return info
 
+def _seconds_until(hhmm: str) -> float:
+    """距下一个 HH:MM 时刻的秒数（今天已过则算到明天）。"""
+    try:
+        parts = str(hhmm or "").split(":")
+        hour, minute = int(parts[0]), int(parts[1])
+    except (ValueError, IndexError):
+        hour, minute = 8, 0
+    hour = max(0, min(23, hour))
+    minute = max(0, min(59, minute))
+
+    now = datetime.now()
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if target <= now:
+        target += timedelta(days=1)
+    return max(60.0, (target - now).total_seconds())
+
+def _next_update_delay() -> float:
+    """按配置计算下一次自动检查的等待秒数。"""
+    cfg = load_webui_config()
+    interval = str(cfg.get("auto_update_interval") or "6h").strip().lower()
+    if interval == "daily":
+        return _seconds_until(cfg.get("auto_update_time") or "08:00")
+    try:
+        hours = int(interval.rstrip("h"))
+    except ValueError:
+        hours = 6
+    return max(1, min(24, hours)) * 3600
+
 async def auto_update_loop():
-    """后台定时检查并自动拉取更新"""
+    """后台定时检查并按配置执行更新"""
     await asyncio.sleep(10)
     while True:
         try:
@@ -288,5 +317,5 @@ async def auto_update_loop():
                     await run_update()
         except Exception as e:
             print(f"[AutoUpdate] 检查更新异常: {e}")
-        # 每 6 小时检查一次
-        await asyncio.sleep(6 * 3600)
+        # 等待时长由 auto_update_interval / auto_update_time 决定
+        await asyncio.sleep(_next_update_delay())

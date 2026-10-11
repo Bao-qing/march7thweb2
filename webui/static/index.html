@@ -2461,19 +2461,6 @@
             </div>
           </div>
 
-          <div class="setting-item">
-            <div>
-              <div class="setting-label">自动检查并拉取更新 <span class="setting-key-tag">auto_update_enabled</span></div>
-              <div class="setting-desc">检测到新版本发布时自动执行 git pull 拉取最新代码，保持系统最新（默认开启）</div>
-            </div>
-            <div>
-              <label class="switch">
-                <input type="checkbox" id="webui_cfg_auto_update_enabled" checked onchange="saveWebUIOnlyConfig(true)">
-                <span class="slider-toggle"></span>
-              </label>
-            </div>
-          </div>
-
           <div class="expandable-card" id="updateCard" style="margin-top: 12px;">
             <div class="expandable-header" onclick="toggleUpdateCard()">
               <div class="expandable-header-left">
@@ -2483,6 +2470,7 @@
                   最新版本: <b id="webuiLatestVersion" style="color: var(--primary-hover);">—</b>
                 </div>
                 <div id="webuiUpdateStatus" style="font-size: 12px; margin-top: 6px; color: var(--text-muted);"></div>
+                <div id="webuiAutoUpdateSummary" style="font-size: 12px; margin-top: 4px; color: var(--text-muted);"></div>
               </div>
               <div class="expandable-header-right">
                 <div class="expand-arrow">
@@ -2497,7 +2485,46 @@
                 <button id="gitPullBtn" class="quick-start-btn" style="width: auto; padding: 7px 14px; font-size: 13px; display: none;" onclick="executeWebUIGitPull()">立即执行更新</button>
               </div>
 
-              <div style="margin-top: 16px;">
+              <div class="setting-item" style="margin-top: 4px;">
+                <div>
+                  <div class="setting-label">自动检查并更新 <span class="setting-key-tag">auto_update_enabled</span></div>
+                  <div class="setting-desc">检测到官方发布新版本时，自动执行下方的更新方式</div>
+                </div>
+                <div>
+                  <label class="switch">
+                    <input type="checkbox" id="webui_cfg_auto_update_enabled" checked onchange="onAutoUpdateToggleChange()">
+                    <span class="slider-toggle"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="setting-item">
+                <div>
+                  <div class="setting-label">检查频率 <span class="setting-key-tag">auto_update_interval</span></div>
+                  <div class="setting-desc">后台检查官方新版本的间隔</div>
+                </div>
+                <div>
+                  <select id="webui_cfg_auto_update_interval" class="input-field" style="width: 190px;" onchange="onAutoUpdateIntervalChange()">
+                    <option value="1h">每 1 小时</option>
+                    <option value="3h">每 3 小时</option>
+                    <option value="6h">每 6 小时</option>
+                    <option value="12h">每 12 小时</option>
+                    <option value="daily">每天（指定时间）</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-item" id="autoUpdateTimeRow" style="display: none;">
+                <div>
+                  <div class="setting-label">每天检查时间 <span class="setting-key-tag">auto_update_time</span></div>
+                  <div class="setting-desc">每天在该时刻检查一次官方更新</div>
+                </div>
+                <div>
+                  <input type="time" id="webui_cfg_auto_update_time" class="input-field" style="width: 170px;" value="08:00" onchange="onAutoUpdateTimeChange()">
+                </div>
+              </div>
+
+              <div style="margin-top: 14px; border-top: 1px dashed rgba(0, 0, 0, 0.12); padding-top: 14px;">
                 <div class="setting-label">自定义更新命令 <span class="setting-key-tag">update_command</span></div>
                 <div class="setting-desc">留空则默认执行 git pull 与子模块更新。填写后改为执行该命令，工作目录为三月七小助手目录，交由系统 shell 解释（可用于多远端、fork 同步等场景）</div>
                 <input type="text" id="webui_cfg_update_command" class="input-field" style="width: 100%; max-width: 520px; margin-top: 8px;" placeholder="例如: git fetch mine && git merge --ff-only mine/main" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
@@ -3040,6 +3067,12 @@
 
           if (authToggle) authToggle.checked = !!cfg.auth_enabled;
           if (autoUpdateToggle) autoUpdateToggle.checked = (cfg.auto_update_enabled !== false);
+
+          const autoUpdateInterval = document.getElementById('webui_cfg_auto_update_interval');
+          const autoUpdateTime = document.getElementById('webui_cfg_auto_update_time');
+          if (autoUpdateInterval) autoUpdateInterval.value = cfg.auto_update_interval || '6h';
+          if (autoUpdateTime) autoUpdateTime.value = cfg.auto_update_time || '08:00';
+          syncAutoUpdateUi();
           if (pwdInput) {
             pwdInput.value = cfg.password || '';
             pwdInput.placeholder = cfg.has_password ? '已设置密码 (留空保持不变)' : '设置新密码...';
@@ -3159,6 +3192,8 @@
       const payload = {
         auth_enabled: authEnabled,
         auto_update_enabled: autoUpdateEnabled,
+        auto_update_interval: document.getElementById('webui_cfg_auto_update_interval')?.value || '6h',
+        auto_update_time: document.getElementById('webui_cfg_auto_update_time')?.value || '08:00',
         update_command: (document.getElementById('webui_cfg_update_command')?.value || '').trim(),
         host: host,
         port: port,
@@ -3277,6 +3312,42 @@
       if (!btn) return;
       const cmd = (document.getElementById('webui_cfg_update_command')?.value || '').trim();
       btn.innerText = cmd ? '立即执行更新 (自定义命令)' : '立即执行更新 (git pull)';
+    }
+
+    // 自动更新：频率/时间 的显隐联动与折叠状态下的摘要
+    function refreshAutoUpdateSummary() {
+      const el = document.getElementById('webuiAutoUpdateSummary');
+      if (!el) return;
+      if (!document.getElementById('webui_cfg_auto_update_enabled')?.checked) {
+        el.innerHTML = '<span style="color: #94a3b8;">自动更新：已关闭</span>';
+        return;
+      }
+      const interval = document.getElementById('webui_cfg_auto_update_interval')?.value || '6h';
+      const time = document.getElementById('webui_cfg_auto_update_time')?.value || '08:00';
+      const label = (interval === 'daily') ? `每天 ${time}` : `每 ${parseInt(interval, 10) || 6} 小时`;
+      el.innerHTML = `<span style="color: #059669;">自动更新：${escapeHtml(label)}</span>`;
+    }
+
+    function syncAutoUpdateUi() {
+      const isDaily = (document.getElementById('webui_cfg_auto_update_interval')?.value === 'daily');
+      const row = document.getElementById('autoUpdateTimeRow');
+      if (row) row.style.display = isDaily ? 'flex' : 'none';
+      refreshAutoUpdateSummary();
+    }
+
+    function onAutoUpdateToggleChange() {
+      syncAutoUpdateUi();
+      saveWebUIOnlyConfig(true);
+    }
+
+    function onAutoUpdateIntervalChange() {
+      syncAutoUpdateUi();
+      saveWebUIOnlyConfig(true);
+    }
+
+    function onAutoUpdateTimeChange() {
+      refreshAutoUpdateSummary();
+      saveWebUIOnlyConfig(true);
     }
 
     async function checkWebUIUpdate(silent = false) {
