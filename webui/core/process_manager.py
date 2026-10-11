@@ -234,17 +234,15 @@ class ProcessManager:
             cfg = load_webui_config()
             self.max_logs = int(cfg.get("max_logs") or 3000)
             assistant_dir = get_assistant_dir()
-            runner_py = os.path.join(assistant_dir, "web", "runner.py")
             exe_path = get_assistant_exe(assistant_dir)
             main_py = get_assistant_main_py(assistant_dir)
 
-            # 优先使用专为无头任务执行设计的 web/runner.py，其次使用可执行文件，再次使用 main.py
-            if os.path.isfile(runner_py):
-                python_exe = get_assistant_python(assistant_dir)
-                cmd = [python_exe, runner_py]
-                if task_name:
-                    cmd.append(task_name)
-            elif os.path.isfile(exe_path):
+            # 只调用官方入口：优先可执行文件，其次 main.py。
+            # 刻意不再使用小助手仓库 web/ 目录下的那套（web/runner.py 等）：那是旧的网页端模块，
+            # 已被本项目取代；而且它的任务调度表是另抄的一份且不完整（缺 routine / screen_test，
+            # 会直接报“未知任务”并以退出码 1 结束）。
+            # 无头运行需要的 MARCH7TH_GUI_STARTED / MARCH7TH_DOCKER_STARTED 由下方 env 注入。
+            if os.path.isfile(exe_path):
                 cmd = [exe_path]
                 if task_name:
                     cmd.append(task_name)
@@ -254,7 +252,7 @@ class ProcessManager:
                 if task_name:
                     cmd.append(task_name)
             else:
-                msg = f"未在目录 {assistant_dir} 中找到 web/runner.py 或 main.py 或 March7th Assistant.exe，请检查小助手目录配置！"
+                msg = f"未在目录 {assistant_dir} 中找到 main.py 或 March7th Assistant.exe，请检查小助手目录配置！"
                 await self.broadcast_log(msg, "error")
                 return False, msg
 
