@@ -104,7 +104,9 @@ async def check_update_info() -> Dict[str, Any]:
     """检测三月七小助手是否有可拉取的上游更新。
 
     注意：必须先 `git fetch` 再比较。只跑 `git status` 只会拿本地那份陈旧的
-    origin/* 跟踪引用做比较，除非别处刚好 fetch 过，否则永远报告“已是最新”。
+    跟踪引用做比较，除非别处刚好 fetch 过，否则永远报告“已是最新”。
+    另外 fetch 必须跟着分支真实配置的上游远端走（上游未必叫 origin），
+    否则会去拉一个与比较对象无关的远端，同样永远“落后 0”。
     版本号与提交数均用 rev-list / show 等与语言环境无关的方式获取。
     """
     assistant_dir = get_assistant_dir()
@@ -125,12 +127,36 @@ async def check_update_info() -> Dict[str, Any]:
         info["error"] = "当前小助手不是 Git 仓库部署，无法比对上游版本（安装包部署请手动更新）"
         return info
 
-    # 1) 拉取远端最新引用（只更新 origin/* 跟踪引用，不触碰工作区与本地分支）
+    # 1) 先确定上游分支及其所属远端。
+    #    必须跟着分支真实配置的 upstream 走：上游未必叫 origin（例如 fork 别名 mine），
+    #    写死 fetch origin 会去拉一个与比较对象无关的远端，结果永远“落后 0”。
+    code, out, _ = await _run_git(
+        ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+        assistant_dir, timeout=15.0
+    )
+    upstream = out.strip() if code == 0 else ""
+    remote = ""
+    if upstream:
+        # 远端名以 branch.<name>.remote 为准（远端名自身可能含斜杠）
+        code, branch, _ = await _run_git(["rev-parse", "--abbrev-ref", "HEAD"], assistant_dir, timeout=15.0)
+        if code == 0 and branch.strip():
+            c, r, _ = await _run_git(
+                ["config", "--get", f"branch.{branch.strip()}.remote"], assistant_dir, timeout=15.0
+            )
+            if c == 0:
+                remote = r.strip()
+        if not remote or remote == ".":
+            # 回退：从上游引用名里取第一段（"mine/main" -> "mine"）
+            first = upstream.split("/", 1)[0]
+            remote = "" if first == upstream else first
+
+    # 2) 拉取该远端最新引用（只更新远端跟踪引用，不触碰工作区与本地分支）。
+    #    没有上游配置时不带远端参数，git 默认取 origin。
+    fetch_args = ["fetch", "--prune", "--no-tags", "--quiet"]
+    if remote:
+        fetch_args.append(remote)
     try:
-        code, _, err = await _run_git(
-            ["fetch", "--prune", "--no-tags", "--quiet", "origin"],
-            assistant_dir, timeout=60.0
-        )
+        code, _, err = await _run_git(fetch_args, assistant_dir, timeout=60.0)
     except asyncio.TimeoutError:
         info["error"] = "连接远端超时（60 秒），请检查网络或 Git 代理配置"
         return info
@@ -145,12 +171,7 @@ async def check_update_info() -> Dict[str, Any]:
         info["error"] = f"git fetch 失败：{(err.strip() or '未知错误')[:200]}"
         return info
 
-    # 2) 确定上游分支（优先用本地分支配置的 upstream，其次常见回退）
-    code, out, _ = await _run_git(
-        ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-        assistant_dir, timeout=15.0
-    )
-    upstream = out.strip() if code == 0 else ""
+    # 3) 上游未配置时，回退到缺省的 origin/*
     if not upstream:
         for candidate in ("origin/HEAD", "origin/main", "origin/master"):
             c, _, _ = await _run_git(["rev-parse", "--verify", "--quiet", candidate], assistant_dir, timeout=15.0)
@@ -162,7 +183,7 @@ async def check_update_info() -> Dict[str, Any]:
         return info
     info["upstream"] = upstream
 
-    # 3) 落后的提交数
+    # 4) 落后的提交数
     code, out, err = await _run_git(["rev-list", "--count", f"HEAD..{upstream}"], assistant_dir, timeout=15.0)
     if code != 0:
         info["error"] = f"git rev-list 失败：{(err.strip() or '未知错误')[:200]}"
@@ -178,7 +199,7 @@ async def check_update_info() -> Dict[str, Any]:
 
     info["has_update"] = True
 
-    # 4) 上游版本号：优先直接读上游提交里的 version.txt
+    # 5) 上游版本号：优先直接读上游提交里的 version.txt
     upstream_ver = ""
     code, out, _ = await _run_git(
         ["show", f"{upstream}:assets/config/version.txt"], assistant_dir, timeout=15.0
@@ -192,7 +213,7 @@ async def check_update_info() -> Dict[str, Any]:
         # 版本号未变（例如只有 CI/文档提交），退回用提交数表达
         info["latest_version"] = f"{current_ver} (+{behind} 个提交)"
 
-    # 5) 更新说明：上游新增提交标题
+    # 6) 更新说明：上游新增提交标题
     code, out, _ = await _run_git(
         ["log", "--oneline", "--no-decorate", f"HEAD..{upstream}"], assistant_dir, timeout=15.0
     )
