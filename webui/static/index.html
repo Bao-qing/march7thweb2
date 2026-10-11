@@ -2588,6 +2588,122 @@
             </div>
           </div>
         </div>
+
+        <!-- OneBot 消息接收与指令控制 -->
+        <div class="setting-group" style="border-left: 4px solid #10b981; margin-top: 18px;">
+          <div class="setting-group-header">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+              <div>
+                <h3 style="color: #059669; display: flex; align-items: center; gap: 8px;">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
+                  <span>OneBot 消息接收与指令控制</span>
+                </h3>
+                <p style="margin-top: 4px; color: var(--text-muted);">开启本地 HTTP 端口接收 OneBot 事件推送，支持通过聊天指令远程查看状态、运行任务与查看日志</p>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                <span id="onebotServerStatusBadge" style="font-size: 12px; padding: 4px 10px; border-radius: 6px; background: rgba(0,0,0,0.05); color: #64748b; font-weight: 600;">检测中...</span>
+                <button class="quick-start-btn" style="width: auto; padding: 7px 18px; font-size: 13px; background: #10b981;" onclick="saveWebUIOnlyConfig()">保存设置</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">启用消息接收服务 <span class="setting-key-tag">onebot_server_enabled</span></div>
+              <div class="setting-desc">开启后将启动独立 HTTP 服务或开放接口，接收 QQ 机器人的消息上报并执行指令</div>
+            </div>
+            <div>
+              <label class="switch">
+                <input type="checkbox" id="webui_cfg_onebot_server_enabled" onchange="saveWebUIOnlyConfig(true)">
+                <span class="slider-toggle"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">监听服务端口 <span class="setting-key-tag">onebot_server_port</span></div>
+              <div class="setting-desc">独立接收端口（默认 5701）。设为 0 时不占用独立端口，仅复用 WebUI 主端口路径 /api/onebot/webhook 接收</div>
+            </div>
+            <div>
+              <input type="number" id="webui_cfg_onebot_server_port" class="input-field" style="width: 140px;" min="0" max="65535" value="5701" onchange="saveWebUIOnlyConfig(true)">
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">监听主机地址 <span class="setting-key-tag">onebot_server_host</span></div>
+              <div class="setting-desc">默认 0.0.0.0（开放局域网/服务器公网），仅本机连接可设为 127.0.0.1</div>
+            </div>
+            <div>
+              <select id="webui_cfg_onebot_server_host" class="input-field" style="width: 220px;" onchange="saveWebUIOnlyConfig(true)">
+                <option value="0.0.0.0">0.0.0.0 (开放所有网卡/服务器)</option>
+                <option value="127.0.0.1">127.0.0.1 (仅本机安全模式)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">签名密钥 Secret <span class="setting-key-tag">onebot_server_secret</span></div>
+              <div class="setting-desc">对应 OneBot 客户端配置的 secret 签名密钥，用于校验请求 X-Signature 鉴权（可选）</div>
+            </div>
+            <div>
+              <input type="password" id="webui_cfg_onebot_server_secret" class="input-field" placeholder="可选签名密钥..." style="width: 260px;" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">指令触发前缀 <span class="setting-key-tag">onebot_server_prefix</span></div>
+              <div class="setting-desc">触发指令的前缀字符（默认 /，可自定义为 # 或感叹号等，自动兼容中文全角斜杠 ／）</div>
+            </div>
+            <div>
+              <input type="text" id="webui_cfg_onebot_server_prefix" class="input-field" value="/" style="width: 140px;" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">允许的 QQ 号白名单 <span class="setting-key-tag">onebot_server_allowed_users</span></div>
+              <div class="setting-desc">仅允许指定 QQ 号触发私聊指令，多个请用逗号分隔（留空表示不限制）</div>
+            </div>
+            <div>
+              <input type="text" id="webui_cfg_onebot_server_allowed_users" class="input-field" placeholder="例如: 10001, 10002" style="width: 260px;" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">允许的群号白名单 <span class="setting-key-tag">onebot_server_allowed_groups</span></div>
+              <div class="setting-desc">仅允许在指定 QQ 群内响应指令，多个请用逗号分隔（留空表示不限制）</div>
+            </div>
+            <div>
+              <input type="text" id="webui_cfg_onebot_server_allowed_groups" class="input-field" placeholder="例如: 12345678" style="width: 260px;" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">群消息回复 @ 发送者 <span class="setting-key-tag">onebot_server_reply_at</span></div>
+              <div class="setting-desc">在群聊响应指令时是否自动 @ 触发该指令的 QQ 成员</div>
+            </div>
+            <div>
+              <label class="switch">
+                <input type="checkbox" id="webui_cfg_onebot_server_reply_at" checked onchange="saveWebUIOnlyConfig(true)">
+                <span class="slider-toggle"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- 使用说明卡片 -->
+          <div style="background: rgba(16, 185, 129, 0.06); border: 1px dashed rgba(16, 185, 129, 0.35); border-radius: 8px; padding: 12px 16px; margin-top: 14px; font-size: 12px; line-height: 1.7; color: #065f46;">
+            <b>💡 OneBot 客户端配置与命令指引：</b><br>
+            • <b>HTTP 上报地址：</b> 在 NapCat / Lagrange / LLOneBot 的配置中添加 HTTP 上报 URL，例如：<code style="background: #e6f4ea; padding: 2px 6px; border-radius: 4px; color: #047857;" id="onebotServerUrlSample">http://IP:5701/</code> 或 <code style="background: #e6f4ea; padding: 2px 6px; border-radius: 4px; color: #047857;" id="onebotServerWebuiSample">http://IP:8088/api/onebot/webhook</code><br>
+            • <b>可用聊天指令：</b> <code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/状态</code> 查看状态、<code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/任务</code> 列出任务、<code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/启动 任务名</code>、<code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/停止</code>、<code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/日志</code>、<code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/定时</code>、<code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/帮助</code>。<br>
+            • <b>快捷任务触发：</b> 亦可直接发送如 <code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/每日</code>、<code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/清体力</code>、<code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/差分宇宙</code>、<code style="background: #e6f4ea; padding: 2px 4px; border-radius: 3px;">/main</code> 快速触发运行。
+          </div>
+        </div>
       </div>
 
       <!-- 高级与原始配置项视图 -->
@@ -2938,6 +3054,55 @@
           if (onebotGroupIdInput) onebotGroupIdInput.value = cfg.onebot_group_id || '';
           if (onebotNotifyUpdateToggle) onebotNotifyUpdateToggle.checked = (cfg.onebot_notify_update !== false);
           if (onebotNotifySchedToggle) onebotNotifySchedToggle.checked = (cfg.onebot_notify_schedule !== false);
+
+          // OneBot 消息接收与指令控制
+          const obServerEnable = document.getElementById('webui_cfg_onebot_server_enabled');
+          const obServerPort = document.getElementById('webui_cfg_onebot_server_port');
+          const obServerHost = document.getElementById('webui_cfg_onebot_server_host');
+          const obServerSecret = document.getElementById('webui_cfg_onebot_server_secret');
+          const obServerPrefix = document.getElementById('webui_cfg_onebot_server_prefix');
+          const obServerUsers = document.getElementById('webui_cfg_onebot_server_allowed_users');
+          const obServerGroups = document.getElementById('webui_cfg_onebot_server_allowed_groups');
+          const obServerReplyAt = document.getElementById('webui_cfg_onebot_server_reply_at');
+          const obServerBadge = document.getElementById('onebotServerStatusBadge');
+
+          if (obServerEnable) obServerEnable.checked = !!cfg.onebot_server_enabled;
+          if (obServerPort) obServerPort.value = (cfg.onebot_server_port !== undefined) ? cfg.onebot_server_port : 5701;
+          if (obServerHost) obServerHost.value = cfg.onebot_server_host || '0.0.0.0';
+          if (obServerSecret) obServerSecret.value = cfg.onebot_server_secret || '';
+          if (obServerPrefix) obServerPrefix.value = (cfg.onebot_server_prefix !== undefined) ? cfg.onebot_server_prefix : '/';
+          if (obServerUsers) obServerUsers.value = cfg.onebot_server_allowed_users || '';
+          if (obServerGroups) obServerGroups.value = cfg.onebot_server_allowed_groups || '';
+          if (obServerReplyAt) obServerReplyAt.checked = (cfg.onebot_server_reply_at !== false);
+
+          if (obServerBadge) {
+            const st = cfg.onebot_server_status || {};
+            if (st.running) {
+              obServerBadge.innerHTML = `<span style="color: #059669;">● 监听中 (${st.host}:${st.port})</span>`;
+              obServerBadge.style.background = 'rgba(16, 185, 129, 0.12)';
+            } else if (cfg.onebot_server_enabled && Number(cfg.onebot_server_port) === 0) {
+              obServerBadge.innerHTML = `<span style="color: #0284c7;">● 复用主端口 (/api/onebot/webhook)</span>`;
+              obServerBadge.style.background = 'rgba(2, 132, 199, 0.12)';
+            } else if (cfg.onebot_server_enabled) {
+              obServerBadge.innerHTML = `<span style="color: #ea580c;">○ 待启动</span>`;
+              obServerBadge.style.background = 'rgba(234, 88, 12, 0.12)';
+            } else {
+              obServerBadge.innerHTML = `<span style="color: #64748b;">○ 未启用</span>`;
+              obServerBadge.style.background = 'rgba(0, 0, 0, 0.05)';
+            }
+          }
+
+          // 更新提示示例中的端口
+          const samplePort = (cfg.onebot_server_port !== undefined) ? cfg.onebot_server_port : 5701;
+          const urlSample = document.getElementById('onebotServerUrlSample');
+          if (urlSample) {
+            urlSample.innerText = `http://${window.location.hostname || 'IP'}:${samplePort}/`;
+          }
+          const webuiSample = document.getElementById('onebotServerWebuiSample');
+          if (webuiSample) {
+            webuiSample.innerText = `http://${window.location.hostname || 'IP'}:${cfg.port || 8088}/api/onebot/webhook`;
+          }
+
           // 标记 WebUI 配置已真实回显，解除保存锁
           isWebUIConfigLoaded = true;
         }
@@ -2982,7 +3147,15 @@
         onebot_user_id: onebotUserId,
         onebot_group_id: onebotGroupId,
         onebot_notify_update: onebotNotifyUpdate,
-        onebot_notify_schedule: onebotNotifySchedule
+        onebot_notify_schedule: onebotNotifySchedule,
+        onebot_server_enabled: document.getElementById('webui_cfg_onebot_server_enabled')?.checked || false,
+        onebot_server_port: parseInt(document.getElementById('webui_cfg_onebot_server_port')?.value) || 0,
+        onebot_server_host: document.getElementById('webui_cfg_onebot_server_host')?.value || '0.0.0.0',
+        onebot_server_secret: (document.getElementById('webui_cfg_onebot_server_secret')?.value || '').trim(),
+        onebot_server_prefix: (document.getElementById('webui_cfg_onebot_server_prefix')?.value || '/').trim(),
+        onebot_server_allowed_users: (document.getElementById('webui_cfg_onebot_server_allowed_users')?.value || '').trim(),
+        onebot_server_allowed_groups: (document.getElementById('webui_cfg_onebot_server_allowed_groups')?.value || '').trim(),
+        onebot_server_reply_at: document.getElementById('webui_cfg_onebot_server_reply_at')?.checked !== false
       };
       if (pwd !== '') {
         payload.password = pwd;

@@ -25,6 +25,7 @@ from .core.scheduler import scheduler
 from .core.updater import check_update_info, run_git_pull, auto_update_loop
 from .core.notifier import send_onebot_message, import_onebot_from_march7th
 from .core.notify_tutorial import handle_notify_tutorial
+from .core.onebot_receiver import handle_onebot_request, onebot_receiver
 
 # ===================== HTTP 认证中间件 =====================
 @web.middleware
@@ -32,7 +33,7 @@ async def auth_middleware(request: web.Request, handler):
     path = request.path
     # 白名单免认证路径
     if (
-        path in ("/", "/api/auth/login", "/api/auth/status")
+        path in ("/", "/api/auth/login", "/api/auth/status", "/api/onebot/webhook", "/onebot")
         or path.startswith("/assets/")
         or path.startswith("/static/")
     ):
@@ -296,6 +297,7 @@ async def handle_get_webui_config(request: web.Request):
         assistant_dir,
         is_default=not bool(str(cfg.get("assistant_dir") or "").strip())
     )
+    safe["onebot_server_status"] = onebot_receiver.get_status()
     return web.json_response({"code": 0, "data": safe})
 
 async def handle_check_assistant_dir(request: web.Request):
@@ -325,7 +327,11 @@ async def handle_save_webui_config(request: web.Request):
         "password", "auth_enabled", "host", "port", "max_logs", "session_days",
         "auto_update_enabled", "assistant_dir", "onebot_enabled", "onebot_endpoint",
         "onebot_token", "onebot_user_id", "onebot_group_id", "onebot_notify_update",
-        "onebot_notify_schedule"
+        "onebot_notify_schedule",
+        "onebot_server_enabled", "onebot_server_port", "onebot_server_host",
+        "onebot_server_secret", "onebot_server_prefix",
+        "onebot_server_allowed_users", "onebot_server_allowed_groups",
+        "onebot_server_reply_at"
     )
     updates = {}
     for k in allowed_keys:
@@ -333,14 +339,22 @@ async def handle_save_webui_config(request: web.Request):
             if k == "password":
                 if data[k] != "******":
                     updates[k] = str(data[k]).strip()
-            elif k in ("auth_enabled", "auto_update_enabled", "onebot_enabled", "onebot_notify_update", "onebot_notify_schedule"):
+            elif k in (
+                "auth_enabled", "auto_update_enabled", "onebot_enabled",
+                "onebot_notify_update", "onebot_notify_schedule",
+                "onebot_server_enabled", "onebot_server_reply_at"
+            ):
                 updates[k] = bool(data[k])
-            elif k in ("port", "max_logs", "session_days"):
+            elif k in ("port", "max_logs", "session_days", "onebot_server_port"):
                 try:
                     updates[k] = int(data[k])
                 except (ValueError, TypeError):
                     pass
-            elif k in ("onebot_endpoint", "onebot_token", "onebot_user_id", "onebot_group_id", "assistant_dir", "host"):
+            elif k in (
+                "onebot_endpoint", "onebot_token", "onebot_user_id", "onebot_group_id",
+                "assistant_dir", "host", "onebot_server_host", "onebot_server_secret",
+                "onebot_server_prefix", "onebot_server_allowed_users", "onebot_server_allowed_groups"
+            ):
                 updates[k] = str(data[k]).strip()
 
     target_dir = updates.get("assistant_dir")
@@ -348,6 +362,8 @@ async def handle_save_webui_config(request: web.Request):
         return web.json_response({"code": 1, "message": "指定的三月七小助手文件夹不存在，设置未保存"})
 
     ok, msg = save_webui_config(updates)
+    if ok:
+        asyncio.create_task(onebot_receiver.reload())
     assistant_dir = get_assistant_dir()
     return web.json_response({
         "code": 0 if ok else 1,
@@ -463,6 +479,12 @@ def create_app() -> web.Application:
     app.router.add_get("/api/notify/tutorial/{provider}", handle_notify_tutorial)
     app.router.add_post("/api/notify/test_task", handle_task_start)
 
+    # OneBot Webhook 消息接收路由（支持 /api/onebot/webhook 和 /onebot）
+    app.router.add_get("/api/onebot/webhook", handle_onebot_request)
+    app.router.add_post("/api/onebot/webhook", handle_onebot_request)
+    app.router.add_get("/onebot", handle_onebot_request)
+    app.router.add_post("/onebot", handle_onebot_request)
+
     app.router.add_get("/api/cloud_game/status", handle_cloud_game_status)
     app.router.add_post("/api/cloud_game/launch", handle_cloud_game_launch)
     app.router.add_post("/api/cloud_game/stop", handle_cloud_game_stop)
@@ -471,12 +493,16 @@ def create_app() -> web.Application:
     async def on_startup(app_instance):
         app_instance["scheduler_task"] = asyncio.create_task(scheduler.run_loop())
         app_instance["updater_task"] = asyncio.create_task(auto_update_loop())
+        app_instance["onebot_receiver_task"] = asyncio.create_task(onebot_receiver.start())
 
     async def on_cleanup(app_instance):
         if "scheduler_task" in app_instance:
             app_instance["scheduler_task"].cancel()
         if "updater_task" in app_instance:
             app_instance["updater_task"].cancel()
+        if "onebot_receiver_task" in app_instance:
+            app_instance["onebot_receiver_task"].cancel()
+        await onebot_receiver.stop()
         if process_manager.process and process_manager.process.returncode is None:
             await process_manager.stop_task()
 

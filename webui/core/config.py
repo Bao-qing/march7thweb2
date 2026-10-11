@@ -29,6 +29,15 @@ DEFAULT_WEBUI_CONFIG: Dict[str, Any] = {
     "onebot_group_id": "",
     "onebot_notify_update": True,
     "onebot_notify_schedule": True,
+    # OneBot 接收端（指令控制）配置
+    "onebot_server_enabled": False,
+    "onebot_server_port": 5701,
+    "onebot_server_host": "0.0.0.0",
+    "onebot_server_secret": "",
+    "onebot_server_prefix": "/",
+    "onebot_server_allowed_users": "",
+    "onebot_server_allowed_groups": "",
+    "onebot_server_reply_at": True,
     "schedules": {
         "tasks": [],
         "history": []
