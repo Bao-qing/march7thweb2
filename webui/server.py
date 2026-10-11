@@ -22,7 +22,7 @@ from .core.process_manager import (
     is_cloud_game_running, get_cloud_game_processes, kill_cloud_game
 )
 from .core.scheduler import scheduler
-from .core.updater import check_update_info, run_git_pull, auto_update_loop
+from .core.updater import check_update_info, run_update, auto_update_loop
 from .core.notifier import send_onebot_message, import_onebot_from_march7th
 from .core.notify_tutorial import handle_notify_tutorial
 from .core.onebot_receiver import handle_onebot_request, onebot_receiver
@@ -335,7 +335,8 @@ async def handle_save_webui_config(request: web.Request):
 
     allowed_keys = (
         "password", "auth_enabled", "host", "port", "max_logs", "session_days",
-        "auto_update_enabled", "assistant_dir", "onebot_enabled", "onebot_endpoint",
+        "auto_update_enabled", "update_command", "assistant_dir",
+        "onebot_enabled", "onebot_endpoint",
         "onebot_token", "onebot_user_id", "onebot_group_id", "onebot_notify_update",
         "onebot_notify_schedule",
         "onebot_server_enabled", "onebot_server_port", "onebot_server_host",
@@ -363,7 +364,8 @@ async def handle_save_webui_config(request: web.Request):
             elif k in (
                 "onebot_endpoint", "onebot_token", "onebot_user_id", "onebot_group_id",
                 "assistant_dir", "host", "onebot_server_host", "onebot_server_secret",
-                "onebot_server_prefix", "onebot_server_allowed_users", "onebot_server_allowed_groups"
+                "onebot_server_prefix", "onebot_server_allowed_users", "onebot_server_allowed_groups",
+                "update_command"
             ):
                 updates[k] = str(data[k]).strip()
 
@@ -389,7 +391,7 @@ async def handle_check_update(request: web.Request):
     return web.json_response({"code": 0, "data": info})
 
 async def handle_execute_update(request: web.Request):
-    ok, msg = await run_git_pull()
+    ok, msg = await run_update()
     return web.json_response({"code": 0 if ok else 1, "message": msg})
 
 async def handle_notify_test(request: web.Request):

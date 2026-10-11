@@ -47,6 +47,16 @@ def _is_git_repo(path: str) -> bool:
     """.git 既可能是目录，也可能是 worktree/submodule 的 gitfile，两种都算仓库"""
     return os.path.exists(os.path.join(path, ".git"))
 
+def _notify_update(ok: bool, detail: str):
+    """把更新结果推送到 OneBot（若已启用）"""
+    cfg = load_webui_config()
+    if not (cfg.get("onebot_enabled") and cfg.get("onebot_notify_update", True)):
+        return
+    asyncio.create_task(send_onebot_message(
+        "【三月七小助手】代码更新成功" if ok else "【三月七小助手】代码更新失败",
+        f"{'最新代码已拉取完成' if ok else '更新失败'}：\n{detail}"
+    ))
+
 async def run_git_pull() -> Tuple[bool, str]:
     """在三月七小助手目录安全执行 git pull 以及 submodule 更新"""
     assistant_dir = get_assistant_dir()
@@ -70,22 +80,12 @@ async def run_git_pull() -> Tuple[bool, str]:
             except Exception as se:
                 await process_manager.broadcast_log(f"[自动更新] 子模块同步跳过: {se}", "stderr")
 
-            cfg = load_webui_config()
-            if cfg.get("onebot_enabled") and cfg.get("onebot_notify_update", True):
-                asyncio.create_task(send_onebot_message(
-                    "【三月七小助手】代码更新成功",
-                    f"最新代码已拉取完成：\n{out_msg}"
-                ))
+            _notify_update(True, out_msg)
             return True, out_msg or "更新拉取成功"
         else:
             err = f"git pull 执行失败 (退出码 {code}):\n{out_msg}"
             await process_manager.broadcast_log(f"[自动更新] {err}", "error")
-            cfg = load_webui_config()
-            if cfg.get("onebot_enabled") and cfg.get("onebot_notify_update", True):
-                asyncio.create_task(send_onebot_message(
-                    "【三月七小助手】代码更新失败",
-                    f"git pull 发生异常 (退出码 {code})：\n{out_msg}"
-                ))
+            _notify_update(False, err)
             return False, err
     except asyncio.TimeoutError:
         err = "执行 git pull 操作超时 (90秒)"
@@ -99,6 +99,60 @@ async def run_git_pull() -> Tuple[bool, str]:
         err = f"执行更新发生异常: {e}"
         await process_manager.broadcast_log(f"[自动更新] {err}", "error")
         return False, err
+
+async def _run_custom_update(command: str) -> Tuple[bool, str]:
+    """在三月七小助手目录执行自定义更新命令（交由系统 shell 解释）"""
+    assistant_dir = get_assistant_dir()
+    await process_manager.broadcast_log(f"[自动更新] 执行自定义更新命令: {command}", "system")
+
+    env = os.environ.copy()
+    env.update(_GIT_ENV_OVERRIDES)
+
+    try:
+        proc = await asyncio.create_subprocess_shell(
+            command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=assistant_dir,
+            env=env
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=300.0)
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            raise
+    except asyncio.TimeoutError:
+        err = "自定义更新命令执行超时 (300秒)"
+        await process_manager.broadcast_log(f"[自动更新] {err}", "error")
+        _notify_update(False, err)
+        return False, err
+    except Exception as e:
+        err = f"执行自定义更新命令发生异常: {e}"
+        await process_manager.broadcast_log(f"[自动更新] {err}", "error")
+        _notify_update(False, err)
+        return False, err
+
+    out_msg = (stdout.decode("utf-8", errors="replace") + "\n" + stderr.decode("utf-8", errors="replace")).strip()
+
+    if proc.returncode == 0:
+        await process_manager.broadcast_log(f"[自动更新] 自定义更新命令执行完成:\n{out_msg}", "stdout")
+        _notify_update(True, out_msg)
+        return True, out_msg or "自定义更新命令执行成功"
+
+    err = f"自定义更新命令失败 (退出码 {proc.returncode}):\n{out_msg}"
+    await process_manager.broadcast_log(f"[自动更新] {err}", "error")
+    _notify_update(False, err)
+    return False, err
+
+async def run_update() -> Tuple[bool, str]:
+    """执行更新：配置了自定义更新命令就用它，否则回退到默认的 git pull。"""
+    command = str(load_webui_config().get("update_command") or "").strip()
+    if command:
+        return await _run_custom_update(command)
+    return await run_git_pull()
 
 async def check_update_info() -> Dict[str, Any]:
     """检测三月七小助手是否有可拉取的上游更新。
@@ -233,10 +287,10 @@ async def auto_update_loop():
                 info = await check_update_info()
                 if info.get("has_update") and info.get("is_git_repo"):
                     await process_manager.broadcast_log(
-                        f"[自动更新] 检测到远端有更新，自动执行 git pull...",
+                        "[自动更新] 检测到远端有更新，自动执行更新...",
                         "system"
                     )
-                    await run_git_pull()
+                    await run_update()
         except Exception as e:
             print(f"[AutoUpdate] 检查更新异常: {e}")
         # 每 6 小时检查一次

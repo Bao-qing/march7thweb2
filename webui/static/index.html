@@ -2474,18 +2474,34 @@
             </div>
           </div>
 
-          <div class="setting-item" style="align-items: flex-start;">
-            <div>
-              <div class="setting-label">版本更新与状态</div>
-              <div class="setting-desc" style="margin-top: 6px;">
-                当前版本: <b id="webuiCurrentVersion" style="color: var(--text);">检测中...</b>，
-                最新版本: <b id="webuiLatestVersion" style="color: var(--primary-hover);">—</b>
+          <div class="expandable-card" id="updateCard" style="margin-top: 12px;">
+            <div class="expandable-header" onclick="toggleUpdateCard()">
+              <div class="expandable-header-left">
+                <div class="expandable-title">版本更新与状态</div>
+                <div class="expandable-desc" style="margin-top: 6px;">
+                  当前版本: <b id="webuiCurrentVersion" style="color: var(--text);">检测中...</b>，
+                  最新版本: <b id="webuiLatestVersion" style="color: var(--primary-hover);">—</b>
+                </div>
+                <div id="webuiUpdateStatus" style="font-size: 12px; margin-top: 6px; color: var(--text-muted);"></div>
               </div>
-              <div id="webuiUpdateStatus" style="font-size: 12px; margin-top: 6px; color: var(--text-muted);"></div>
+              <div class="expandable-header-right">
+                <div class="expand-arrow">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                </div>
+              </div>
             </div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <button id="checkUpdateBtn" class="btn-secondary" style="background: white; border: 1px solid #d1d5db; padding: 7px 14px; font-size: 13px;" onclick="checkWebUIUpdate()">检查更新</button>
-              <button id="gitPullBtn" class="quick-start-btn" style="width: auto; padding: 7px 14px; font-size: 13px; display: none;" onclick="executeWebUIGitPull()">立即拉取更新 (git pull)</button>
+
+            <div class="expandable-body">
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; padding-top: 12px;">
+                <button id="checkUpdateBtn" class="btn-secondary" style="background: white; border: 1px solid #d1d5db; padding: 7px 14px; font-size: 13px;" onclick="checkWebUIUpdate()">检查更新</button>
+                <button id="gitPullBtn" class="quick-start-btn" style="width: auto; padding: 7px 14px; font-size: 13px; display: none;" onclick="executeWebUIGitPull()">立即执行更新</button>
+              </div>
+
+              <div style="margin-top: 16px;">
+                <div class="setting-label">自定义更新命令 <span class="setting-key-tag">update_command</span></div>
+                <div class="setting-desc">留空则默认执行 git pull 与子模块更新。填写后改为执行该命令，工作目录为三月七小助手目录，交由系统 shell 解释（可用于多远端、fork 同步等场景）</div>
+                <input type="text" id="webui_cfg_update_command" class="input-field" style="width: 100%; max-width: 520px; margin-top: 8px;" placeholder="例如: git fetch mine && git merge --ff-only mine/main" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
+              </div>
             </div>
           </div>
         </div>
@@ -3033,6 +3049,10 @@
           if (maxLogsInput) maxLogsInput.value = cfg.max_logs || 2500;
           if (sessionDaysInput) sessionDaysInput.value = cfg.session_days || 7;
 
+          const updateCmdInput = document.getElementById('webui_cfg_update_command');
+          if (updateCmdInput) updateCmdInput.value = cfg.update_command || '';
+          refreshUpdateBtnLabel();
+
           // 三月七小助手文件夹
           const assistantDirInput = document.getElementById('webui_cfg_assistant_dir');
           if (assistantDirInput) assistantDirInput.value = cfg.assistant_dir || '';
@@ -3139,6 +3159,7 @@
       const payload = {
         auth_enabled: authEnabled,
         auto_update_enabled: autoUpdateEnabled,
+        update_command: (document.getElementById('webui_cfg_update_command')?.value || '').trim(),
         host: host,
         port: port,
         max_logs: maxLogs,
@@ -3172,6 +3193,7 @@
         });
         const json = await res.json();
         if (json.code === 0) {
+          refreshUpdateBtnLabel();
           if (pwd !== '' && pwd !== '******') {
             localStorage.setItem('m7a_auth_token', pwd);
           }
@@ -3244,6 +3266,19 @@
       }
     }
 
+    function toggleUpdateCard() {
+      const card = document.getElementById('updateCard');
+      if (card) card.classList.toggle('open');
+    }
+
+    // 按钮文案跟随是否配置了自定义更新命令
+    function refreshUpdateBtnLabel() {
+      const btn = document.getElementById('gitPullBtn');
+      if (!btn) return;
+      const cmd = (document.getElementById('webui_cfg_update_command')?.value || '').trim();
+      btn.innerText = cmd ? '立即执行更新 (自定义命令)' : '立即执行更新 (git pull)';
+    }
+
     async function checkWebUIUpdate(silent = false) {
       const curVerEl = document.getElementById('webuiCurrentVersion');
       const latVerEl = document.getElementById('webuiLatestVersion');
@@ -3309,25 +3344,23 @@
       const btn = document.getElementById('gitPullBtn');
       if (btn) {
         btn.disabled = true;
-        btn.innerText = '正在执行 git pull...';
+        btn.innerText = '正在执行更新...';
       }
-      showToast('正在执行 git pull 拉取最新代码...');
+      showToast('正在执行更新...');
       try {
         const res = await fetch('/api/webui/execute_update', { method: 'POST' });
         const json = await res.json();
         if (json.code === 0) {
-          showToast('Git 更新拉取成功');
+          showToast('更新执行成功');
           checkWebUIUpdate(true);
         } else {
-          showToast(`更新拉取失败: ${json.message}`);
+          showToast(`更新失败: ${json.message}`);
         }
       } catch (e) {
         showToast(`执行异常: ${e}`);
       } finally {
-        if (btn) {
-          btn.disabled = false;
-          btn.innerText = '立即拉取更新 (git pull)';
-        }
+        if (btn) btn.disabled = false;
+        refreshUpdateBtnLabel();
       }
     }
 
