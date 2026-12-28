@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, List, Tuple
 from .config import get_assistant_dir, load_webui_config, read_assistant_version
 from .process_manager import process_manager
-from .notifier import send_onebot_message
+from .notifier import dispatch_webui_notifications
 
 # 强制 git 使用英文输出与禁交互：
 #   - LC_ALL/LANG=C 避免中文 locale 下靠关键词解析输出（旧实现正是因此失效）
@@ -115,21 +115,25 @@ def _is_git_repo(path: str) -> bool:
     return os.path.exists(os.path.join(path, ".git"))
 
 def _notify_update(ok: bool, detail: str):
-    """把更新结果推送到 OneBot（若已启用）"""
-    cfg = load_webui_config()
-    if not (cfg.get("onebot_enabled") and cfg.get("onebot_notify_update", True)):
-        return
-    asyncio.create_task(send_onebot_message(
+    """把更新结果推送到已启用的通知渠道（OneBot / QQ 官方机器人）"""
+    dispatch_webui_notifications(
+        "update",
         "【三月七小助手】代码更新成功" if ok else "【三月七小助手】代码更新失败",
-        f"{'最新代码已拉取完成' if ok else '更新失败'}：\n{detail}"
-    ))
+        f"{'最新代码已拉取完成' if ok else '更新失败'}：\n{detail}",
+    )
 
 async def run_git_pull() -> Tuple[bool, str]:
     """在三月七小助手目录安全执行 git pull 以及 submodule 更新"""
     assistant_dir = get_assistant_dir()
+    if not assistant_dir:
+        msg = "未配置有效的三月七小助手目录，无法执行更新"
+        await process_manager.broadcast_log(f"[自动更新] {msg}", "error")
+        _notify_update(False, msg)
+        return False, msg
     if not _is_git_repo(assistant_dir):
         msg = f"目录 {assistant_dir} 不是 Git 仓库，无法执行 git pull"
         await process_manager.broadcast_log(f"[自动更新] {msg}", "stderr")
+        _notify_update(False, msg)
         return False, msg
 
     await process_manager.broadcast_log(f"[自动更新] 开始在 {assistant_dir} 执行 git pull 拉取最新代码...", "system")
@@ -157,19 +161,27 @@ async def run_git_pull() -> Tuple[bool, str]:
     except asyncio.TimeoutError:
         err = "执行 git pull 操作超时 (90秒)"
         await process_manager.broadcast_log(f"[自动更新] {err}", "error")
+        _notify_update(False, err)
         return False, err
     except FileNotFoundError:
         err = "系统中未找到 git 命令，请确认已安装 Git 并配置到环境变量 PATH 中"
         await process_manager.broadcast_log(f"[自动更新] {err}", "error")
+        _notify_update(False, err)
         return False, err
     except Exception as e:
         err = f"执行更新发生异常: {e}"
         await process_manager.broadcast_log(f"[自动更新] {err}", "error")
+        _notify_update(False, err)
         return False, err
 
 async def _run_custom_update(command: str) -> Tuple[bool, str]:
     """在三月七小助手目录执行自定义更新命令（交由系统 shell 解释）"""
     assistant_dir = get_assistant_dir()
+    if not assistant_dir:
+        err = "未配置有效的三月七小助手目录，无法执行自定义更新命令"
+        await process_manager.broadcast_log(f"[自动更新] {err}", "error")
+        _notify_update(False, err)
+        return False, err
     await process_manager.broadcast_log(f"[自动更新] 执行自定义更新命令: {command}", "system")
 
     env = os.environ.copy()
@@ -240,9 +252,17 @@ async def check_update_info() -> Dict[str, Any]:
         "published_at": "",
         "repo": UPDATE_REPO,
         "assistant_dir": assistant_dir,
-        "is_git_repo": _is_git_repo(assistant_dir),
+        "is_git_repo": _is_git_repo(assistant_dir) if assistant_dir else False,
         "error": None,
     }
+
+    if not assistant_dir:
+        info["error"] = "未配置有效的三月七小助手目录，请先在「设置中心 → WebUI 服务设置」中配置"
+        return info
+
+    if not current_ver:
+        info["error"] = f"未在三月七小助手目录中找到版本文件：{os.path.join(assistant_dir, 'assets', 'config', 'version.txt')}"
+        return info
 
     try:
         release = await _fetch_latest_release()
@@ -309,7 +329,7 @@ async def auto_update_loop():
                 info = await check_update_info()
                 # 非 Git 部署也可以靠自定义更新命令更新
                 can_update = bool(info.get("is_git_repo")) or bool(str(cfg.get("update_command") or "").strip())
-                if info.get("has_update") and can_update:
+                if info.get("has_update") and not info.get("error") and can_update:
                     await process_manager.broadcast_log(
                         f"[自动更新] 检测到新版本 {info.get('latest_version')}，自动执行更新...",
                         "system"

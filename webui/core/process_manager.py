@@ -6,6 +6,7 @@ import asyncio
 import psutil
 from typing import Dict, Any, List, Tuple, Set, Optional, Callable
 from .config import get_assistant_dir, load_webui_config, detect_assistant_mode
+from .assistant_data import load_available_tasks
 
 # ANSI 终端控制序列过滤正则
 ANSI_ESCAPE_RE = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|[\x00-\x08\x0b\x0c\x0e-\x1f]')
@@ -36,8 +37,8 @@ def get_assistant_main_py(base_dir: str = None) -> str:
     base = base_dir or get_assistant_dir()
     return os.path.join(base, "main.py")
 
-# 任务元数据（按官方 7 大功能模块划分，支持子任务下拉选择）
-TASKS_METADATA = [
+# 任务分组展示元数据（UI 卡片布局骨架；实际任务列表与名称完全从三月七小助手实时读取）
+TASK_CARD_GROUPS: List[Dict[str, Any]] = [
     {
         "id": "main",
         "name": "完整运行",
@@ -45,9 +46,7 @@ TASKS_METADATA = [
         "avatar": "/assets/app/images/March7th.jpg",
         "role": "三月七",
         "primary": True,
-        "sub_tasks": [
-            {"id": "main", "name": "完整运行", "desc": "执行预设的全部日常任务流程"}
-        ]
+        "task_ids": ["main"],
     },
     {
         "id": "routine",
@@ -56,11 +55,7 @@ TASKS_METADATA = [
         "avatar": "/assets/app/images/JingYuan.jpg",
         "role": "景元",
         "primary": True,
-        "sub_tasks": [
-            {"id": "routine", "name": "日常完整流程", "desc": "每日实训与奖励统一全自动处理"},
-            {"id": "daily", "name": "每日实训", "desc": "仅自动完成每日活跃度实训并领奖"},
-            {"id": "power", "name": "清体力", "desc": "根据配置自动刷取指定副本或遗器"}
-        ]
+        "task_ids": ["routine", "daily", "power"],
     },
     {
         "id": "currencywars",
@@ -69,27 +64,20 @@ TASKS_METADATA = [
         "avatar": "/assets/app/images/Yanqing.jpg",
         "role": "彦卿",
         "primary": True,
-        "sub_tasks": [
-            {"id": "currencywars", "name": "货币战争", "desc": "货币战争常规运行一次"},
-            {"id": "currencywarsloop", "name": "货币战争循环", "desc": "货币战争持续循环刷取"},
-            {"id": "currencywarstemp", "name": "货币战争中途接管", "desc": "中途接管当前进行中的对局"}
-        ]
+        "task_ids": ["currencywars", "currencywarsloop", "currencywarstemp"],
     },
     {
         "id": "divergent",
         "name": "差分宇宙",
-        "desc": "差分宇宙与传统模拟宇宙全自动通关",
+        "desc": "差分宇宙、不可知域与模拟宇宙全自动通关",
         "avatar": "/assets/app/images/Herta.jpg",
         "role": "黑塔",
         "primary": True,
-        "sub_tasks": [
-            {"id": "divergent", "name": "差分宇宙", "desc": "差分宇宙常规运行一次"},
-            {"id": "divergentloop", "name": "差分宇宙循环", "desc": "差分宇宙自动循环刷取"},
-            {"id": "divergenttemp", "name": "差分宇宙中途接管", "desc": "中途接管差分宇宙对局"},
-            {"id": "universe", "name": "模拟宇宙", "desc": "传统模拟宇宙自动化通关"},
-            {"id": "universe_gui", "name": "模拟宇宙原生界面", "desc": "打开模拟宇宙独立原生窗口"},
-            {"id": "universe_update", "name": "模拟宇宙更新", "desc": "更新模拟宇宙资源与脚本"}
-        ]
+        "task_ids": [
+            "divergent", "divergentloop", "divergenttemp",
+            "unknowable", "unknowabletemp",
+            "universe", "universe_gui", "universe_update",
+        ],
     },
     {
         "id": "fight",
@@ -98,11 +86,7 @@ TASKS_METADATA = [
         "avatar": "/assets/app/images/SilverWolf.jpg",
         "role": "银狼",
         "primary": True,
-        "sub_tasks": [
-            {"id": "fight", "name": "锄大地", "desc": "全地图自动跑图打怪"},
-            {"id": "fight_gui", "name": "锄大地原生界面", "desc": "打开锄大地独立原生窗口"},
-            {"id": "fight_update", "name": "锄大地更新", "desc": "更新锄大地地图路线脚本"}
-        ]
+        "task_ids": ["fight", "fight_gui", "fight_update"],
     },
     {
         "id": "forgottenhall",
@@ -111,29 +95,98 @@ TASKS_METADATA = [
         "avatar": "/assets/app/images/Bronya.jpg",
         "role": "布洛妮娅",
         "primary": True,
-        "sub_tasks": [
-            {"id": "forgottenhall", "name": "混沌回忆", "desc": "自动挑战混沌回忆关卡"},
-            {"id": "purefiction", "name": "虚构叙事", "desc": "自动挑战虚构叙事群怪关卡"},
-            {"id": "apocalyptic", "name": "末日幻影", "desc": "自动挑战末日幻影首领关卡"}
-        ]
+        "task_ids": ["forgottenhall", "purefiction", "apocalyptic"],
     },
     {
         "id": "game",
         "name": "其他",
-        "desc": "游戏客户端、更新与辅助工具",
+        "desc": "游戏客户端、更新、活动与辅助工具",
         "avatar": "/assets/app/images/March7th.jpg",
         "role": "三月七",
         "primary": False,
-        "sub_tasks": [
-            {"id": "game", "name": "启动游戏", "desc": "启动游戏（本地客户端或内置云游戏）"},
-            {"id": "game_update", "name": "更新游戏", "desc": "通过启动器检查并更新游戏客户端"},
-            {"id": "game_pre_download", "name": "预下载游戏", "desc": "通过启动器预下载新版本游戏资源"},
-            {"id": "notify", "name": "测试消息推送", "desc": "发送一条测试通知到已配置的推送渠道"},
-            {"id": "redemption", "name": "兑换码", "desc": "自动拉取最新官方兑换码并尝试激活"},
-            {"id": "screen_test", "name": "界面可切换性测试", "desc": "以最短路径遍历游戏各层级界面"}
-        ]
-    }
+        "task_ids": [
+            "game", "game_update", "game_pre_download", "app_update",
+            "mobileui_update", "notify", "redemption", "screen_test",
+            "character_export", "dreamland", "kitchen", "preset_sync",
+        ],
+    },
 ]
+
+TASK_DESCRIPTIONS: Dict[str, str] = {
+    "main": "执行预设的全部日常任务流程",
+    "routine": "每日实训与奖励统一全自动处理",
+    "daily": "仅自动完成每日活跃度实训并领奖",
+    "power": "根据配置自动刷取指定副本或遗器",
+    "currencywars": "货币战争常规运行一次",
+    "currencywarsloop": "货币战争持续循环刷取",
+    "currencywarstemp": "中途接管当前进行中的对局",
+    "divergent": "差分宇宙常规运行一次",
+    "divergentloop": "差分宇宙自动循环刷取",
+    "divergenttemp": "中途接管差分宇宙对局",
+    "unknowable": "模拟宇宙·不可知域自动通关",
+    "unknowabletemp": "中途接管不可知域对局",
+    "universe": "传统模拟宇宙自动化通关",
+    "universe_gui": "打开模拟宇宙独立原生窗口",
+    "universe_update": "更新模拟宇宙资源与脚本",
+    "fight": "全地图自动跑图打怪",
+    "fight_gui": "打开锄大地独立原生窗口",
+    "fight_update": "更新锄大地地图路线脚本",
+    "forgottenhall": "自动挑战混沌回忆关卡",
+    "purefiction": "自动挑战虚构叙事群怪关卡",
+    "apocalyptic": "自动挑战末日幻影首领关卡",
+    "game": "启动游戏（本地客户端或内置云游戏）",
+    "game_update": "通过启动器检查并更新游戏客户端",
+    "game_pre_download": "通过启动器预下载新版本游戏资源",
+    "app_update": "检查并更新三月七小助手本体",
+    "mobileui_update": "更新触屏模式界面资源",
+    "notify": "发送一条测试通知到已配置的推送渠道",
+    "redemption": "自动拉取最新官方兑换码并尝试激活",
+    "screen_test": "以最短路径遍历游戏各层级界面",
+    "character_export": "导出游戏内角色面板数据",
+    "dreamland": "自动执行二相乐园游梦记活动",
+    "kitchen": "自动执行欢闹厨房活动",
+    "preset_sync": "同步游戏内预设编队配置",
+}
+
+
+def get_tasks_metadata() -> List[Dict[str, Any]]:
+    """实时从三月七小助手目录读取可用任务并按前端卡片分组组装。"""
+    available = load_available_tasks()
+    assigned: Set[str] = set()
+    cards: List[Dict[str, Any]] = []
+
+    for group in TASK_CARD_GROUPS:
+        sub_tasks: List[Dict[str, str]] = []
+        for tid in group["task_ids"]:
+            if tid in available and tid not in assigned:
+                assigned.add(tid)
+                t_name = available[tid]
+                sub_tasks.append({
+                    "id": tid,
+                    "name": t_name,
+                    "desc": TASK_DESCRIPTIONS.get(tid, f"执行 {t_name} ({tid})"),
+                })
+        cards.append({
+            "id": group["id"],
+            "name": group["name"],
+            "desc": group["desc"],
+            "avatar": group["avatar"],
+            "role": group["role"],
+            "primary": group["primary"],
+            "sub_tasks": sub_tasks,
+        })
+
+    # 上游新增的未显式分组任务自动归入「其他」卡片，避免落后于小助手版本
+    other_card = cards[-1]
+    for tid, t_name in available.items():
+        if tid not in assigned:
+            other_card["sub_tasks"].append({
+                "id": tid,
+                "name": t_name,
+                "desc": TASK_DESCRIPTIONS.get(tid, f"执行 {t_name} ({tid})"),
+            })
+
+    return [c for c in cards if c["sub_tasks"]]
 
 class ProcessManager:
     """三月七小助手进程管理与实时日志分发中心"""
@@ -181,7 +234,7 @@ class ProcessManager:
             "pid": self.process.pid if is_running else None,
             "banner_detected": self.banner_detected if is_running else False,
             "mode": detect_assistant_mode(assistant_dir),
-            "executable_found": os.path.exists(get_assistant_exe(assistant_dir)),
+            "executable_found": bool(assistant_dir) and os.path.exists(get_assistant_exe(assistant_dir)),
             "assistant_dir": assistant_dir
         }
 
@@ -234,6 +287,10 @@ class ProcessManager:
             cfg = load_webui_config()
             self.max_logs = int(cfg.get("max_logs") or 3000)
             assistant_dir = get_assistant_dir()
+            if not assistant_dir:
+                msg = "未配置有效的三月七小助手目录，请先在「设置中心 → WebUI 服务设置」中设置「三月七小助手文件夹」"
+                await self.broadcast_log(msg, "error")
+                return False, msg
             exe_path = get_assistant_exe(assistant_dir)
             main_py = get_assistant_main_py(assistant_dir)
 

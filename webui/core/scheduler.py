@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 from .config import load_webui_config, save_webui_config
 from .process_manager import process_manager
-from .notifier import send_onebot_message
+from .notifier import dispatch_webui_notifications
 
 def _parse_hhmm(s: str) -> tuple[int, int]:
     try:
@@ -173,12 +173,11 @@ class Scheduler:
                 task["next_run_ts"] = self.compute_next_run(task, now)
                 self._save()
 
-                cfg = load_webui_config()
-                if cfg.get("onebot_enabled") and cfg.get("onebot_notify_schedule", True):
-                    asyncio.create_task(send_onebot_message(
-                        f"【三月七小助手】定时任务已跳过: {task_name}",
-                        f"原因: 检测到已有任务正在运行，按策略跳过本次执行。"
-                    ))
+                dispatch_webui_notifications(
+                    "schedule",
+                    f"【三月七小助手】定时任务已跳过: {task_name}",
+                    f"原因: 检测到已有任务正在运行，按策略跳过本次执行。",
+                )
                 return
             else:
                 await process_manager.stop_task()
@@ -200,12 +199,11 @@ class Scheduler:
         self.add_history(task_id, "started" if success else "failed", f"任务 [{task_name}] 调度启动: {start_msg}")
         self._save()
 
-        cfg = load_webui_config()
-        if cfg.get("onebot_enabled") and cfg.get("onebot_notify_schedule", True):
-            asyncio.create_task(send_onebot_message(
-                f"【三月七小助手】定时任务触发: {task_name}",
-                f"启动状态: {'成功' if success else '失败'}\n详情: {start_msg}"
-            ))
+        dispatch_webui_notifications(
+            "schedule",
+            f"【三月七小助手】定时任务触发: {task_name}",
+            f"启动状态: {'成功' if success else '失败'}\n详情: {start_msg}",
+        )
 
     async def check_due(self):
         """扫描并执行已到期的任务"""

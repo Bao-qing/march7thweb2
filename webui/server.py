@@ -18,12 +18,19 @@ from .core.yaml_config import (
     save_single_config, load_instance_names, get_config_summary
 )
 from .core.process_manager import (
-    process_manager, TASKS_METADATA,
+    process_manager, get_tasks_metadata,
     is_cloud_game_running, get_cloud_game_processes, kill_cloud_game
 )
 from .core.scheduler import scheduler
 from .core.updater import check_update_info, run_update, auto_update_loop
-from .core.notifier import send_onebot_message, import_onebot_from_march7th
+from .core.notifier import (
+    send_onebot_message,
+    import_onebot_from_march7th,
+    send_qqbot_message,
+    import_qqbot_from_march7th,
+    capture_qqbot_openid,
+    QQBOT_BIND_TIMEOUT,
+)
 from .core.notify_tutorial import handle_notify_tutorial
 from .core.onebot_receiver import handle_onebot_request, onebot_receiver
 
@@ -60,7 +67,7 @@ async def handle_index(request: web.Request):
     index_path = os.path.join(STATIC_DIR, "index.html")
     if not os.path.isfile(index_path):
         return web.Response(text="index.html not found", status=404)
-    return web.FileResponse(index_path)
+    return web.FileResponse(index_path, headers={"Cache-Control": "no-cache"})
 
 async def handle_assets(request: web.Request):
     rel_path = request.match_info.get("path", "").lstrip("/\\")
@@ -128,9 +135,15 @@ async def handle_status(request: web.Request):
     })
 
 async def handle_tasks_list(request: web.Request):
+    try:
+        tasks = get_tasks_metadata()
+    except FileNotFoundError as e:
+        return web.json_response({"code": 1, "message": str(e)}, status=404)
+    except (ValueError, OSError) as e:
+        return web.json_response({"code": 1, "message": str(e)}, status=500)
     return web.json_response({
         "code": 0,
-        "data": TASKS_METADATA
+        "data": tasks
     })
 
 async def handle_task_start(request: web.Request):
@@ -187,7 +200,12 @@ async def handle_logs_stream(request: web.Request):
 
 # ---- 三月七小助手 config.yaml 管理 ----
 async def handle_get_config(request: web.Request):
-    summary = get_config_summary()
+    try:
+        summary = get_config_summary()
+    except FileNotFoundError as e:
+        return web.json_response({"code": 1, "message": str(e)}, status=404)
+    except (ValueError, OSError) as e:
+        return web.json_response({"code": 1, "message": str(e)}, status=500)
     return web.json_response({
         "code": 0,
         "data": summary
@@ -223,7 +241,12 @@ async def handle_save_config_item(request: web.Request):
         return web.json_response({"code": 1, "message": f"修改配置失败: {e}"})
 
 async def handle_instance_names(request: web.Request):
-    data = load_instance_names()
+    try:
+        data = load_instance_names()
+    except FileNotFoundError as e:
+        return web.json_response({"code": 1, "message": str(e)}, status=404)
+    except (ValueError, OSError) as e:
+        return web.json_response({"code": 1, "message": str(e)}, status=500)
     return web.json_response({"code": 0, "data": data})
 
 # ---- 定时任务 API ----
@@ -340,6 +363,9 @@ async def handle_save_webui_config(request: web.Request):
         "onebot_enabled", "onebot_endpoint",
         "onebot_token", "onebot_user_id", "onebot_group_id", "onebot_notify_update",
         "onebot_notify_schedule",
+        "qqbot_enabled", "qqbot_appid", "qqbot_client_secret",
+        "qqbot_openid", "qqbot_group_openid",
+        "qqbot_notify_update", "qqbot_notify_schedule",
         "onebot_server_enabled", "onebot_server_port", "onebot_server_host",
         "onebot_server_secret", "onebot_server_prefix",
         "onebot_server_allowed_users", "onebot_server_allowed_groups",
@@ -354,6 +380,7 @@ async def handle_save_webui_config(request: web.Request):
             elif k in (
                 "auth_enabled", "auto_update_enabled", "onebot_enabled",
                 "onebot_notify_update", "onebot_notify_schedule",
+                "qqbot_enabled", "qqbot_notify_update", "qqbot_notify_schedule",
                 "onebot_server_enabled", "onebot_server_reply_at"
             ):
                 updates[k] = bool(data[k])
@@ -364,6 +391,7 @@ async def handle_save_webui_config(request: web.Request):
                     pass
             elif k in (
                 "onebot_endpoint", "onebot_token", "onebot_user_id", "onebot_group_id",
+                "qqbot_appid", "qqbot_client_secret", "qqbot_openid", "qqbot_group_openid",
                 "assistant_dir", "host", "onebot_server_host", "onebot_server_secret",
                 "onebot_server_prefix", "onebot_server_allowed_users", "onebot_server_allowed_groups",
                 "update_command", "auto_update_interval", "auto_update_time"
@@ -423,6 +451,84 @@ async def handle_notify_test(request: web.Request):
 async def handle_notify_import(request: web.Request):
     ok, msg = import_onebot_from_march7th()
     return web.json_response({"code": 0 if ok else 1, "message": msg})
+
+async def handle_qqbot_test(request: web.Request):
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+
+    title = data.get("title", "三月七小助手 - WebUI 测试推送")
+    content = data.get("message") or data.get("content") or "三月七小助手 QQ 官方机器人推送测试成功 🌸🎉"
+
+    override = {"qqbot_enabled": True}
+    for key in ("qqbot_appid", "qqbot_client_secret", "qqbot_openid", "qqbot_group_openid"):
+        if key in data and data[key] is not None:
+            override[key] = str(data[key]).strip()
+    for short, full in (
+        ("appid", "qqbot_appid"),
+        ("client_secret", "qqbot_client_secret"),
+        ("openid", "qqbot_openid"),
+        ("group_openid", "qqbot_group_openid"),
+    ):
+        if short in data and data[short] is not None:
+            override[full] = str(data[short]).strip()
+
+    ok, msg = await send_qqbot_message(title, content, override_config=override)
+    return web.json_response({"code": 0 if ok else 1, "message": msg})
+
+async def handle_qqbot_import(request: web.Request):
+    ok, msg = import_qqbot_from_march7th()
+    return web.json_response({"code": 0 if ok else 1, "message": msg})
+
+_qqbot_bind_lock = asyncio.Lock()
+
+async def handle_qqbot_bind(request: web.Request):
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+
+    cfg = load_webui_config()
+    appid = str(data.get("appid") if data.get("appid") is not None else cfg.get("qqbot_appid") or "").strip()
+    client_secret = str(
+        data.get("client_secret") if data.get("client_secret") is not None else cfg.get("qqbot_client_secret") or ""
+    ).strip()
+    mode = str(data.get("mode") or "").strip().lower()
+    verify_code = str(data.get("verify_code") or "").strip() or None
+    save_to_webui = bool(data.get("save", False))
+
+    if mode not in ("user", "group"):
+        return web.json_response({"code": 1, "message": "绑定类型无效，请选择 user 或 group"})
+    if not appid or not client_secret:
+        return web.json_response({"code": 1, "message": "请先填写机器人 AppID 与 AppSecret"})
+
+    if _qqbot_bind_lock.locked():
+        return web.json_response({"code": 1, "message": "已有绑定监听正在进行中，请等待完成或超时后再试"}, status=409)
+
+    async with _qqbot_bind_lock:
+        ok, result = await capture_qqbot_openid(
+            appid=appid,
+            client_secret=client_secret,
+            mode=mode,
+            verify_code=verify_code,
+            timeout=QQBOT_BIND_TIMEOUT,
+        )
+    if not ok:
+        return web.json_response({"code": 1, "message": result})
+
+    key = "qqbot_openid" if mode == "user" else "qqbot_group_openid"
+    if save_to_webui:
+        save_webui_config({
+            "qqbot_appid": appid,
+            "qqbot_client_secret": client_secret,
+            key: result,
+        })
+    return web.json_response({
+        "code": 0,
+        "message": "绑定成功",
+        "data": {"mode": mode, "key": key, "value": result},
+    })
 
 # ---- 云游戏 API ----
 async def handle_cloud_game_status(request: web.Request):
@@ -488,6 +594,9 @@ def create_app() -> web.Application:
     app.router.add_post("/api/webui/execute_update", handle_execute_update)
     app.router.add_post("/api/webui/notify/test", handle_notify_test)
     app.router.add_post("/api/webui/notify/import_config", handle_notify_import)
+    app.router.add_post("/api/webui/notify/qqbot/test", handle_qqbot_test)
+    app.router.add_post("/api/webui/notify/qqbot/import_config", handle_qqbot_import)
+    app.router.add_post("/api/webui/notify/qqbot/bind", handle_qqbot_bind)
 
     app.router.add_get("/api/notify/tutorial/{provider}", handle_notify_tutorial)
 
@@ -529,6 +638,6 @@ def run_server(host: str = "127.0.0.1", port: int = 8080):
     print("=" * 60)
     print(" [March7th Assistant WebUI 2.0] 三月七小助手网页端管理系统")
     print(f" -> WebUI 地址: http://{host}:{port}")
-    print(f" -> 小助手目录: {get_assistant_dir()}")
+    print(f" -> 小助手目录: {get_assistant_dir() or '未配置（请在 WebUI 设置中指定）'}")
     print("=" * 60)
     web.run_app(app, host=host, port=port)

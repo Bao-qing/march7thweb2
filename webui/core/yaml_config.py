@@ -1,29 +1,35 @@
 import os
-import re
 import copy
 import json
 import tempfile
 import threading
-from typing import Dict, Any, Tuple, List, Optional
+from typing import Dict, Any, Tuple, List
 from ruamel.yaml import YAML
 
-from .config import get_assistant_dir, RESOURCES_DIR
+from .config import require_assistant_dir, resolve_assistant_config_path
+from .assistant_data import load_notify_providers
 
 _YAML_LOCK = threading.Lock()
+
 
 def _make_yaml() -> YAML:
     y = YAML()
     y.preserve_quotes = True
     return y
 
+
 def get_config_path() -> str:
-    return os.path.join(get_assistant_dir(), "config.yaml")
+    return resolve_assistant_config_path()
+
 
 def get_example_config_path() -> str:
-    target_example = os.path.join(get_assistant_dir(), "assets", "config", "config.example.yaml")
-    if os.path.isfile(target_example):
-        return target_example
-    return os.path.join(RESOURCES_DIR, "config", "config.example.yaml")
+    target_example = os.path.join(require_assistant_dir(), "assets", "config", "config.example.yaml")
+    if not os.path.isfile(target_example):
+        raise FileNotFoundError(
+            f"未在三月七小助手目录中找到示例配置模板：{target_example}，请检查「三月七小助手文件夹」配置"
+        )
+    return target_example
+
 
 def _recursive_update(target: Any, updates: Any):
     """递归原地更新字典/CommentedMap，保留其上的注释与格式元数据。"""
@@ -36,6 +42,7 @@ def _recursive_update(target: Any, updates: Any):
     else:
         raise TypeError("Both target and updates must be dict-like")
 
+
 def _to_plain(val: Any) -> Any:
     """递归将 ruamel.yaml 的 CommentedMap/CommentedSeq 转换为普通 Python dict/list/标量。"""
     if isinstance(val, dict):
@@ -44,8 +51,9 @@ def _to_plain(val: Any) -> Any:
         return [_to_plain(v) for v in val]
     return val
 
+
 def load_march7th_config() -> Dict[str, Any]:
-    """读取三月七小助手配置并返回纯净的 Python dict。"""
+    """严格从三月七小助手目录读取配置并返回纯净的 Python dict，缺失或损坏时抛出异常。"""
     with _YAML_LOCK:
         y = _make_yaml()
         config_path = get_config_path()
@@ -53,33 +61,74 @@ def load_march7th_config() -> Dict[str, Any]:
             try:
                 with open(config_path, "r", encoding="utf-8-sig") as f:
                     data = y.load(f)
-                    if isinstance(data, dict):
-                        return _to_plain(data)
             except Exception as e:
-                print(f"[YamlConfig] 读取 {config_path} 出错: {e}")
+                raise ValueError(f"读取三月七小助手配置文件失败 ({config_path}): {e}") from e
+            if not isinstance(data, dict):
+                raise ValueError(f"三月七小助手配置文件格式无效或为空：{config_path}")
+            return _to_plain(data)
 
         example_path = get_example_config_path()
-        if os.path.isfile(example_path):
-            try:
-                with open(example_path, "r", encoding="utf-8-sig") as f:
-                    data = y.load(f)
-                    if isinstance(data, dict):
-                        return _to_plain(data)
-            except Exception as e:
-                print(f"[YamlConfig] 读取示例配置 {example_path} 出错: {e}")
+        try:
+            with open(example_path, "r", encoding="utf-8-sig") as f:
+                data = y.load(f)
+        except Exception as e:
+            raise ValueError(f"读取三月七小助手示例配置失败 ({example_path}): {e}") from e
+        if not isinstance(data, dict):
+            raise ValueError(f"三月七小助手示例配置格式无效：{example_path}")
+        return _to_plain(data)
 
-        return {}
+
+_JSON_NOTIFY_KEYS = frozenset({
+    "notify_custom_data",
+    "notify_custom_image",
+    "notify_webhook_headers",
+    "notify_webhook_body",
+})
+
+
+def _normalize_notify_json_updates(updates: Dict[str, Any]) -> Dict[str, Any]:
+    """与 March7thAssistant channels.py 一致：将 JSON 模板字段解析为对象写入 YAML。"""
+    normalized = copy.deepcopy(updates)
+    for key in _JSON_NOTIFY_KEYS:
+        if key not in normalized:
+            continue
+        val = normalized[key]
+        if not isinstance(val, str):
+            continue
+        stripped = val.strip()
+        if not stripped:
+            normalized[key] = ""
+            continue
+        try:
+            parsed = json.loads(stripped)
+        except ValueError:
+            # webhook body 允许非 JSON 纯文本模板；其余字段保留原串由小助手侧校验
+            continue
+        if key == "notify_webhook_headers" and not isinstance(parsed, dict):
+            continue
+        normalized[key] = parsed
+    return normalized
+
 
 def save_march7th_config(updates: Dict[str, Any]) -> Tuple[bool, str]:
-    """以带注释的模板为基底进行原地合并，写入时保留全部注释。"""
+    """以三月七小助手自带模板为基底原地合并并原子写回，保留注释；未配置有效目录时直接拒绝。"""
     if not isinstance(updates, dict):
         return False, "更新参数必须为字典"
 
-    with _YAML_LOCK:
-        y = _make_yaml()
-        config_path = get_config_path()
-        example_path = get_example_config_path()
+    updates = _normalize_notify_json_updates(updates)
 
+    with _YAML_LOCK:
+        try:
+            config_path = get_config_path()
+        except FileNotFoundError as e:
+            return False, str(e)
+
+        try:
+            example_path = get_example_config_path()
+        except FileNotFoundError:
+            example_path = ""
+
+        y = _make_yaml()
         base_tree = None
         has_existing_comments = False
 
@@ -96,7 +145,7 @@ def save_march7th_config(updates: Dict[str, Any]) -> Tuple[bool, str]:
             except Exception as e:
                 print(f"[YamlConfig] 现有配置解析警告: {e}")
 
-        if not has_existing_comments and os.path.isfile(example_path):
+        if not has_existing_comments and example_path and os.path.isfile(example_path):
             try:
                 with open(example_path, "r", encoding="utf-8-sig") as f:
                     template_tree = y.load(f)
@@ -135,6 +184,7 @@ def save_march7th_config(updates: Dict[str, Any]) -> Tuple[bool, str]:
                     pass
             return False, f"写入配置文件失败: {e}"
 
+
 def parse_typed_value(raw_val: Any, val_type: str) -> Any:
     """根据类型转换输入值。"""
     if val_type == "bool":
@@ -162,6 +212,7 @@ def parse_typed_value(raw_val: Any, val_type: str) -> Any:
     else:
         return str(raw_val) if raw_val is not None else ""
 
+
 def save_single_config(key: str, value: Any, val_type: str = "str") -> Tuple[bool, str]:
     if not key or not str(key).strip():
         return False, "配置键名不能为空"
@@ -169,320 +220,22 @@ def save_single_config(key: str, value: Any, val_type: str = "str") -> Tuple[boo
     parsed_val = parse_typed_value(value, val_type)
     return save_march7th_config({key: parsed_val})
 
+
 def load_instance_names() -> Dict[str, Any]:
-    cand1 = os.path.join(get_assistant_dir(), "assets", "config", "instance_names.json")
-    if os.path.isfile(cand1):
-        try:
-            with open(cand1, "r", encoding="utf-8-sig") as f:
-                return json.load(f)
-        except Exception:
-            pass
+    path = os.path.join(require_assistant_dir(), "assets", "config", "instance_names.json")
+    if not os.path.isfile(path):
+        raise FileNotFoundError(
+            f"未在三月七小助手目录中找到副本数据文件：{path}，请检查「三月七小助手文件夹」配置"
+        )
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except Exception as e:
+        raise ValueError(f"读取三月七小助手副本数据文件失败 ({path}): {e}") from e
+    if not isinstance(data, dict) or not data:
+        raise ValueError(f"三月七小助手副本数据文件格式无效或为空：{path}")
+    return data
 
-    cand2 = os.path.join(RESOURCES_DIR, "config", "instance_names.json")
-    if os.path.isfile(cand2):
-        try:
-            with open(cand2, "r", encoding="utf-8-sig") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
-
-# =========================================================================
-# 官方 22 种推送渠道元数据（按官方自定义使用频率排序）
-# 包含 display_name、description、support_image、tutorial（HTML 说明）
-# 以及所有参数字段定义，与官方 setting_interface.py 完全对齐
-# =========================================================================
-
-NOTIFY_PROVIDERS: List[Dict[str, Any]] = [
-    {
-        "id": "winotify",
-        "display_name": "Windows",
-        "description": "Windows 原生通知",
-        "support_image": False,
-        "has_tutorial": False,
-        "params": []
-    },
-    {
-        "id": "telegram",
-        "display_name": "Telegram",
-        "description": "通常需要可访问 Telegram 网络",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "token", "title": "机器人令牌", "description": "获取方式：创建 Bot → @BotFather → /newbot → 获取 Token", "type": "text"},
-            {"name": "userid", "title": "用户/群组 ID", "description": "接收通知的用户 ID 或群组 ID（以 - 开头）", "type": "text"},
-            {"name": "api_url", "title": "自定义 API 地址", "description": "可选参数，自定义 Telegram API 地址，例如 api.telegram.org", "type": "text"},
-            {"name": "proxies", "title": "代理配置", "description": "可选参数，例如 127.0.0.1:10808 或 socks5://127.0.0.1:1080，不填则使用系统 PAC 代理", "type": "text"},
-            {"name": "thread_id", "title": "话题 ID", "description": "可选参数，开启 Topics 功能的群组需要填写对应的话题 ID", "type": "text"}
-        ]
-    },
-    {
-        "id": "onebot",
-        "display_name": "OneBot",
-        "description": "适用于 OneBot 协议（QQ 机器人）",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "endpoint", "title": "服务地址", "description": "OneBot 服务端点地址，例如 http://127.0.0.1:3000", "type": "text"},
-            {"name": "token", "title": "访问令牌", "description": "可选参数，用于接口鉴权的 Access Token", "type": "text"},
-            {"name": "user_id", "title": "目标 QQ", "description": "可选参数，私聊接收通知的目标 QQ 号", "type": "text"},
-            {"name": "group_id", "title": "目标群号", "description": "可选参数，群消息接收通知的目标 QQ 群号", "type": "text"}
-        ]
-    },
-    {
-        "id": "wechatworkbot",
-        "display_name": "企业微信机器人",
-        "description": "企业微信机器人消息推送",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "key", "title": "机器人 Key", "description": "在企业微信群添加机器人获取的 webhook key", "type": "text"},
-            {"name": "webhook_url", "title": "自定义 Webhook 地址", "description": "可选参数，自定义 Webhook 地址，不填则使用默认地址", "type": "text"}
-        ]
-    },
-    {
-        "id": "smtp",
-        "display_name": "SMTP",
-        "description": "常用于邮箱提醒",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "host", "title": "SMTP 服务器", "description": "SMTP 服务器地址，例如 smtp.qq.com", "type": "text"},
-            {"name": "port", "title": "端口", "description": "SMTP 端口，SSL 默认 465，TLS 默认 587", "type": "text"},
-            {"name": "user", "title": "用户名", "description": "邮箱账号，通常为完整邮箱地址", "type": "text"},
-            {"name": "password", "title": "授权码/密码", "description": "邮箱授权码（非邮箱登录密码）", "type": "text"},
-            {"name": "From", "title": "发件人", "description": "可选参数，发件人邮箱，不填则同用户名", "type": "text"},
-            {"name": "To", "title": "收件人", "description": "可选参数，收件人邮箱，不填则发给自己", "type": "text"},
-            {"name": "ssl", "title": "启用 SSL", "description": "通常配合 465 端口使用", "type": "bool"},
-            {"name": "starttls", "title": "启用 STARTTLS", "description": "通常配合 587 端口使用", "type": "bool"},
-            {"name": "ssl_unverified", "title": "允许不安全证书", "description": "跳过 SSL 证书校验，仅自建服务器使用", "type": "bool"},
-            {"name": "plain_text", "title": "纯文本模式", "description": "使用纯文本而非 HTML 发送邮件", "type": "bool"}
-        ]
-    },
-    {
-        "id": "serverchanturbo",
-        "display_name": "Server酱·Turbo版",
-        "description": "微信推送，适合轻量通知",
-        "support_image": False,
-        "has_tutorial": True,
-        "params": [
-            {"name": "sctkey", "title": "SendKey", "description": "在 sct.ftqq.com 获取的 SendKey", "type": "text"},
-            {"name": "channel", "title": "推送通道", "description": "可选参数，自定义消息通道（如 9=企业微信应用）", "type": "text"},
-            {"name": "openid", "title": "接收人 OpenID", "description": "可选参数，推送给指定用户", "type": "text"}
-        ]
-    },
-    {
-        "id": "lark",
-        "display_name": "飞书",
-        "description": "飞书机器人推送",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "webhook", "title": "Webhook 地址", "description": "飞书群机器人的完整 Webhook 地址", "type": "text"},
-            {"name": "secret", "title": "签名密钥", "description": "可选参数，安全设置中的签名校验密钥", "type": "text"},
-            {"name": "keyword", "title": "自定义关键词", "description": "可选参数，安全设置中的自定义关键词", "type": "text"},
-            {"name": "imageenable", "title": "启用图片推送", "description": "开启图片推送需要配置飞书应用凭证", "type": "bool"},
-            {"name": "appid", "title": "应用 App ID", "description": "可选参数，推送图片时需要配置", "type": "text"},
-            {"name": "secret", "title": "应用 App Secret", "description": "可选参数，推送图片时需要配置", "type": "text"},
-            {"name": "content", "title": "消息内容模板", "description": "可选参数，自定义消息格式", "type": "text"}
-        ]
-    },
-    {
-        "id": "pushplus",
-        "display_name": "Pushplus",
-        "description": "Pushplus 通知服务",
-        "support_image": False,
-        "has_tutorial": True,
-        "params": [
-            {"name": "token", "title": "用户 Token", "description": "在 www.pushplus.plus 个人中心获取的 Token", "type": "text"},
-            {"name": "channel", "title": "发送渠道", "description": "可选参数，wechat(默认)、webhook、cp 等", "type": "text"},
-            {"name": "webhook", "title": "Webhook 编码", "description": "可选参数，发送到指定的 Webhook 机器人", "type": "text"},
-            {"name": "callbackUrl", "title": "回调地址", "description": "可选参数，发送结果回调地址", "type": "text"}
-        ]
-    },
-    {
-        "id": "qmsg",
-        "display_name": "Qmsg",
-        "description": "Qmsg 酱 QQ 推送",
-        "support_image": False,
-        "has_tutorial": True,
-        "params": [
-            {"name": "key", "title": "Secret Key", "description": "在 qmsg.zendee.cn 申请的 Key", "type": "text"},
-            {"name": "qq", "title": "接收 QQ", "description": "接收消息的 QQ 号或 QQ 群号", "type": "text"},
-            {"name": "mode", "title": "发送模式", "description": "可选参数，send=私聊，group=群聊", "type": "text"}
-        ]
-    },
-    {
-        "id": "serverchan3",
-        "display_name": "Server酱³",
-        "description": "Server酱³ APP 推送",
-        "support_image": False,
-        "has_tutorial": True,
-        "params": [
-            {"name": "sendkey", "title": "SendKey", "description": "在 sc3.ft07.com 获取的 SendKey", "type": "text"}
-        ]
-    },
-    {
-        "id": "wechatworkapp",
-        "display_name": "企业微信应用",
-        "description": "企业微信应用消息推送",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "corpid", "title": "企业 ID", "description": "我的企业 → 企业信息底部的企业 ID", "type": "text"},
-            {"name": "corpsecret", "title": "应用 Secret", "description": "自建应用详情中的 Secret", "type": "text"},
-            {"name": "agentid", "title": "AgentId", "description": "自建应用详情中的 AgentId", "type": "text"},
-            {"name": "touser", "title": "成员账号", "description": "可选参数，接收人账号，默认 @all", "type": "text"},
-            {"name": "base_url", "title": "API 代理地址", "description": "可选参数，企业微信 API 代理地址", "type": "text"}
-        ]
-    },
-    {
-        "id": "dingtalk",
-        "display_name": "钉钉",
-        "description": "钉钉机器人推送",
-        "support_image": False,
-        "has_tutorial": True,
-        "params": [
-            {"name": "token", "title": "Access Token", "description": "钉钉群机器人 Webhook 中的 access_token", "type": "text"},
-            {"name": "secret", "title": "加签密钥", "description": "安全设置中选择「加签」后的 SEC 开头密钥", "type": "text"}
-        ]
-    },
-    {
-        "id": "bark",
-        "display_name": "Bark",
-        "description": "适合 iOS 设备推送",
-        "support_image": False,
-        "has_tutorial": True,
-        "params": [
-            {"name": "key", "title": "推送 Key", "description": "在 Bark APP 中获取的唯一标识符", "type": "text"},
-            {"name": "base_url", "title": "自建服务器地址", "description": "可选参数，自建 Bark 服务的地址", "type": "text"},
-            {"name": "group", "title": "分组名", "description": "可选参数，Bark 通知分组", "type": "text"},
-            {"name": "icon", "title": "图标 URL", "description": "可选参数，通知图标图片地址", "type": "text"},
-            {"name": "sound", "title": "提示音", "description": "可选参数，通知铃声", "type": "text"},
-            {"name": "url", "title": "点击跳转链接", "description": "可选参数，点击通知跳转的 URL", "type": "text"},
-            {"name": "isarchive", "title": "是否归档", "description": "可选参数，1=归档，0=不归档", "type": "text"},
-            {"name": "copy", "title": "复制内容", "description": "可选参数，通知携带的可复制文本", "type": "text"},
-            {"name": "autocopy", "title": "自动复制", "description": "可选参数，收到通知是否自动复制", "type": "text"},
-            {"name": "cipherkey", "title": "加密密钥", "description": "可选参数，端到端加密密钥", "type": "text"},
-            {"name": "ciphermethod", "title": "加密算法", "description": "可选参数，加密方式（如 AES-128）", "type": "text"}
-        ]
-    },
-    {
-        "id": "discord",
-        "display_name": "Discord",
-        "description": "Discord Webhook 推送",
-        "support_image": False,
-        "has_tutorial": True,
-        "params": [
-            {"name": "webhook", "title": "Webhook URL", "description": "频道整合设置中创建的 Webhook URL", "type": "text"},
-            {"name": "username", "title": "自定义用户名", "description": "可选参数，覆盖 Webhook 的显示名称", "type": "text"},
-            {"name": "avatar_url", "title": "自定义头像 URL", "description": "可选参数，覆盖 Webhook 的头像", "type": "text"},
-            {"name": "color", "title": "Embed 边框颜色", "description": "可选参数，十六进制色值（如 15829689）", "type": "text"}
-        ]
-    },
-    {
-        "id": "matrix",
-        "display_name": "Matrix",
-        "description": "适用于 Matrix 协议",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "homeserver", "title": "服务器地址", "description": "Matrix 服务器地址，例如 https://matrix.org", "type": "text"},
-            {"name": "user_id", "title": "用户 ID", "description": "例如 @user:matrix.org", "type": "text"},
-            {"name": "access_token", "title": "访问令牌", "description": "登录后获取的 access_token", "type": "text"},
-            {"name": "room_id", "title": "房间 ID", "description": "消息发往的房间 ID", "type": "text"},
-            {"name": "device_id", "title": "设备 ID", "description": "可选参数，十位大写字母数字组合", "type": "text"},
-            {"name": "proxy", "title": "代理地址", "description": "可选参数，例如 socks5://127.0.0.1:1080", "type": "text"},
-            {"name": "separately_text_media", "title": "文字媒体分开发送", "description": "分开发送文字和图片", "type": "bool"}
-        ]
-    },
-    {
-        "id": "pushdeer",
-        "display_name": "Pushdeer",
-        "description": "Pushdeer 通知服务",
-        "support_image": False,
-        "has_tutorial": True,
-        "params": [
-            {"name": "token", "title": "Pushkey", "description": "在 PushDeer APP 或控制台获取的 key", "type": "text"},
-            {"name": "url", "title": "服务器地址", "description": "可选参数，自建服务器填写", "type": "text"}
-        ]
-    },
-    {
-        "id": "gotify",
-        "display_name": "Gotify",
-        "description": "Gotify 私有通知服务",
-        "support_image": False,
-        "has_tutorial": True,
-        "params": [
-            {"name": "url", "title": "服务地址", "description": "Gotify 服务根地址，例如 https://gotify.example.com", "type": "text"},
-            {"name": "token", "title": "应用 Token", "description": "在 Gotify 中创建 Application 获取的 token", "type": "text"},
-            {"name": "priority", "title": "优先级", "description": "消息优先级数值，默认 3", "type": "text"}
-        ]
-    },
-    {
-        "id": "kook",
-        "display_name": "KOOK",
-        "description": "KOOK 机器人推送",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "token", "title": "机器人 Token", "description": "开发者中心机器人的 Bot Token", "type": "text"},
-            {"name": "target_id", "title": "目标 ID", "description": "接收消息的用户 ID 或频道 ID", "type": "text"},
-            {"name": "chat_type", "title": "聊天类型", "description": "1 为私聊，9 为频道服务器，默认为 1", "type": "text"}
-        ]
-    },
-    {
-        "id": "meow",
-        "display_name": "MeoW",
-        "description": "适合 鸿蒙NEXT 设备推送",
-        "support_image": False,
-        "has_tutorial": True,
-        "params": [
-            {"name": "nickname", "title": "昵称/Token", "description": "MeoW 客户端生成的昵称标识", "type": "text"}
-        ]
-    },
-    {
-        "id": "gocqhttp",
-        "display_name": "Go-cqhttp",
-        "description": "Go-cqhttp（项目已停止维护，建议改用 OneBot）",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "endpoint", "title": "服务地址", "description": "Go-cqhttp HTTP API 地址", "type": "text"},
-            {"name": "token", "title": "访问令牌", "description": "可选参数，Access Token 鉴权密钥", "type": "text"},
-            {"name": "message_type", "title": "消息类型", "description": "private(私聊) 或 group(群聊)", "type": "text"},
-            {"name": "user_id", "title": "目标 QQ", "description": "私聊时填写的 QQ 号", "type": "text"},
-            {"name": "group_id", "title": "目标群号", "description": "群聊时填写的群号", "type": "text"}
-        ]
-    },
-    {
-        "id": "webhook",
-        "display_name": "Webhook",
-        "description": "可自定义请求方法、请求头和请求体",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "url", "title": "Webhook 地址", "description": "接收 HTTP 请求的目标 URL", "type": "text"},
-            {"name": "method", "title": "请求方法", "description": "可选参数，GET / POST / PUT 等，默认为 POST", "type": "text"},
-            {"name": "headers", "title": "请求头 (Headers)", "description": "可选参数，JSON 格式字符串，例如 {\"Authorization\": \"Bearer xxx\"}", "type": "text"},
-            {"name": "body", "title": "请求体模板 (Body)", "description": "可选参数，支持 {title}、{content}、{image} 占位符", "type": "text"}
-        ]
-    },
-    {
-        "id": "custom",
-        "display_name": "自定义通知",
-        "description": "自定义 HTTP 请求推送",
-        "support_image": True,
-        "has_tutorial": True,
-        "params": [
-            {"name": "url", "title": "请求地址", "description": "目标 URL，可包含 query 参数", "type": "text"},
-            {"name": "method", "title": "请求方法", "description": "GET 或 POST，默认为 POST", "type": "text"},
-            {"name": "datatype", "title": "数据类型", "description": "data(表单) 或 json，默认为 data", "type": "text"},
-            {"name": "data", "title": "自定义数据", "description": "JSON 格式请求体数据模板", "type": "text"},
-            {"name": "image", "title": "图片模板", "description": "可选参数，图片 Base64 占位模板", "type": "text"}
-        ]
-    }
-]
 
 NOTIFY_TEMPLATE_FIELDS = [
     {"key": "Title", "label": "通知标题", "desc": "各推送消息的总标题，默认「三月七小助手|･ω･)」"},
@@ -638,7 +391,7 @@ SETTING_CATEGORIES: List[Dict[str, Any]] = [
     {
         "id": "notify",
         "name": "推送",
-        "desc": "任务完成状态与体力信息的消息推送渠道配置（支持 22 种国内外推送渠道）",
+        "desc": "任务完成状态与体力信息的消息推送渠道配置（实时从三月七小助手加载全部推送渠道）",
         "fields": [
             {"key": "notification_enable", "name": "启用消息推送", "desc": "总开关。关闭后所有消息推送将被禁用", "type": "bool", "default": True},
             {"key": "notify_level", "name": "通知级别", "desc": "推送所有通知 (all) 或仅推送错误通知 (error)", "type": "select", "options": ["all", "error"], "default": "all"},
@@ -670,9 +423,12 @@ SETTING_CATEGORIES: List[Dict[str, Any]] = [
     }
 ]
 
+
 def get_config_summary() -> Dict[str, Any]:
-    """生成给前端使用的完整配置、分类清单、所有推送渠道元数据与未知配置项。"""
+    """生成给前端使用的完整配置、分类清单、实时推送渠道元数据与未知配置项。"""
     values = load_march7th_config()
+    notify_providers = load_notify_providers()
+
     all_cat_keys = set()
     for cat in SETTING_CATEGORIES:
         for f in cat["fields"]:
@@ -680,7 +436,7 @@ def get_config_summary() -> Dict[str, Any]:
 
     # 包含特殊由页面专门渲染的键（体力计划、副本名称、推送各渠道的启用开关与参数字段）
     special_keys = {"instance_names", "power_plan", "power_plan_keep", "notify_template"}
-    for p in NOTIFY_PROVIDERS:
+    for p in notify_providers:
         pid = p["id"]
         special_keys.add(f"notify_{pid}_enable")
         for param in p.get("params", []):
@@ -694,7 +450,7 @@ def get_config_summary() -> Dict[str, Any]:
     return {
         "values": values,
         "categories": SETTING_CATEGORIES,
-        "notify_providers": NOTIFY_PROVIDERS,
+        "notify_providers": notify_providers,
         "notify_template_fields": NOTIFY_TEMPLATE_FIELDS,
         "unknown_items": unknown_items,
         "total_keys": len(values)

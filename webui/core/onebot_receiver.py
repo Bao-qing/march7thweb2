@@ -9,130 +9,52 @@ from typing import Dict, Any, List, Optional, Tuple
 from aiohttp import web
 
 from .config import load_webui_config
-from .process_manager import process_manager
+from .assistant_data import load_available_tasks
+from .process_manager import process_manager, get_tasks_metadata
 from .scheduler import scheduler
 
 # CQ 码过滤正则
 CQ_CODE_RE = re.compile(r'\[CQ:[^\]]+\]')
 
-# 中英文任务别名映射表（严格兼容官方任务与常用中文别名）
-TASK_ALIASES: Dict[str, str] = {
-    # 完整运行
-    "完整运行": "main",
+# 常用中文简称别名映射（仅补充口语简称；官方任务 ID 与中文全称实时从三月七小助手读取）
+TASK_SHORT_ALIASES: Dict[str, str] = {
     "一键运行": "main",
     "全部": "main",
-    "main": "main",
-
-    # 日常
-    "日常": "routine",
     "日常完整": "routine",
     "日常完整流程": "routine",
-    "routine": "routine",
     "每日": "daily",
-    "每日实训": "daily",
     "实训": "daily",
-    "daily": "daily",
-
-    # 清体力
-    "清体力": "power",
     "体力": "power",
     "刷体力": "power",
-    "power": "power",
-
-    # 货币战争
-    "货币战争": "currencywars",
-    "currencywars": "currencywars",
-    "货币战争循环": "currencywarsloop",
-    "currencywarsloop": "currencywarsloop",
-    "货币战争中途接管": "currencywarstemp",
-    "currencywarstemp": "currencywarstemp",
-
-    # 差分宇宙 / 模拟宇宙
-    "差分宇宙": "divergent",
     "差分": "divergent",
-    "divergent": "divergent",
-    "差分宇宙循环": "divergentloop",
     "差分循环": "divergentloop",
-    "divergentloop": "divergentloop",
-    "差分宇宙中途接管": "divergenttemp",
-    "divergenttemp": "divergenttemp",
-    "模拟宇宙": "universe",
+    "不可知域": "unknowable",
     "宇宙": "universe",
-    "universe": "universe",
-    "模拟宇宙原生界面": "universe_gui",
-    "universe_gui": "universe_gui",
-    "模拟宇宙更新": "universe_update",
-    "universe_update": "universe_update",
-
-    # 锄大地
-    "锄大地": "fight",
     "跑图": "fight",
-    "fight": "fight",
-    "锄大地原生界面": "fight_gui",
-    "fight_gui": "fight_gui",
-    "锄大地更新": "fight_update",
-    "fight_update": "fight_update",
-
-    # 逐光捡金 (常驻挑战)
-    "混沌回忆": "forgottenhall",
     "混沌": "forgottenhall",
     "深渊": "forgottenhall",
-    "forgottenhall": "forgottenhall",
-    "虚构叙事": "purefiction",
     "虚构": "purefiction",
-    "purefiction": "purefiction",
-    "末日幻影": "apocalyptic",
     "末日": "apocalyptic",
-    "apocalyptic": "apocalyptic",
-
-    # 游戏与工具
-    "启动游戏": "game",
     "游戏": "game",
-    "game": "game",
-    "更新游戏": "game_update",
-    "game_update": "game_update",
-    "预下载游戏": "game_pre_download",
     "预下载": "game_pre_download",
-    "game_pre_download": "game_pre_download",
+    "更新小助手": "app_update",
     "测试推送": "notify",
     "测试通知": "notify",
-    "notify": "notify",
-    "兑换码": "redemption",
     "领兑换码": "redemption",
-    "redemption": "redemption",
     "界面测试": "screen_test",
-    "界面可切换性测试": "screen_test",
-    "screen_test": "screen_test",
+    "面板导出": "character_export",
+    "二相乐园": "dreamland",
+    "厨房": "kitchen",
+    "预设编队": "preset_sync",
 }
 
-# 任务中文名称清单（用于输出展示）
-TASK_DISPLAY_NAMES: Dict[str, str] = {
-    "main": "完整运行",
-    "routine": "日常完整流程",
-    "daily": "每日实训",
-    "power": "清体力",
-    "currencywars": "货币战争",
-    "currencywarsloop": "货币战争循环",
-    "currencywarstemp": "货币战争中途接管",
-    "divergent": "差分宇宙",
-    "divergentloop": "差分宇宙循环",
-    "divergenttemp": "差分宇宙中途接管",
-    "universe": "模拟宇宙",
-    "universe_gui": "模拟宇宙原生界面",
-    "universe_update": "模拟宇宙更新",
-    "fight": "锄大地",
-    "fight_gui": "锄大地原生界面",
-    "fight_update": "锄大地更新",
-    "forgottenhall": "混沌回忆",
-    "purefiction": "虚构叙事",
-    "apocalyptic": "末日幻影",
-    "game": "启动游戏",
-    "game_update": "更新游戏",
-    "game_pre_download": "预下载游戏",
-    "notify": "测试消息推送",
-    "redemption": "兑换码",
-    "screen_test": "界面可切换性测试",
-}
+
+def get_task_display_names() -> Dict[str, str]:
+    """实时从三月七小助手读取任务显示名称映射，不可用时返回空字典。"""
+    try:
+        return load_available_tasks()
+    except Exception:
+        return {}
 
 def parse_list(s: Any) -> List[str]:
     """将逗号或分号分隔的字符串转换为列表"""
@@ -188,21 +110,25 @@ def verify_signature(secret: str, body_bytes: bytes, signature_header: str) -> b
     return hmac.compare_digest(expected, actual)
 
 def resolve_task_id(input_str: str) -> Optional[str]:
-    """解析输入的任务名或别名并返回内置任务 ID"""
+    """实时对照三月七小助手任务列表与常用简称解析任务 ID。"""
     if not input_str:
         return None
     k = input_str.strip()
     if not k:
         return None
-    # 优先查别名表
-    if k in TASK_ALIASES:
-        return TASK_ALIASES[k]
     k_lower = k.lower()
-    if k_lower in TASK_ALIASES:
-        return TASK_ALIASES[k_lower]
-    # 纯英文且在已知任务字典中
-    if k_lower in TASK_DISPLAY_NAMES:
+    available = get_task_display_names()
+    # 1. 直接匹配官方任务 ID
+    if k_lower in available:
         return k_lower
+    # 2. 匹配官方中文显示名
+    for tid, name in available.items():
+        if k == name:
+            return tid
+    # 3. 匹配常用中文简称（若官方任务清单已加载，确认目标任务存在于清单中）
+    alias_target = TASK_SHORT_ALIASES.get(k) or TASK_SHORT_ALIASES.get(k_lower)
+    if alias_target and (not available or alias_target in available):
+        return alias_target
     return None
 
 def format_duration(seconds: float) -> str:
@@ -233,10 +159,11 @@ def help_text() -> str:
 
 async def cmd_status() -> str:
     status = process_manager.get_status()
+    task_names = get_task_display_names()
     lines = []
     if status.get("is_running"):
         task_id = status.get("current_task") or "main"
-        task_name = TASK_DISPLAY_NAMES.get(task_id, task_id)
+        task_name = task_names.get(task_id, task_id)
         dur = format_duration(status.get("duration", 0))
         lines.append(f"【当前状态：正在运行】")
         lines.append(f"任务：{task_name} ({task_id})")
@@ -259,28 +186,22 @@ async def cmd_status() -> str:
             upcoming.sort(key=lambda x: x["next_run_ts"])
             next_t = upcoming[0]
             left_sec = next_t["next_run_ts"] - now
-            t_name = next_t.get("name") or TASK_DISPLAY_NAMES.get(next_t.get("task", ""), next_t.get("task", ""))
+            t_name = next_t.get("name") or task_names.get(next_t.get("task", ""), next_t.get("task", ""))
             lines.append(f"下一任务：{t_name} @ {next_t.get('time') or '--:--'} (约 {format_duration(left_sec)} 后)")
 
     return "\n".join(lines)
 
 def cmd_tasks() -> str:
+    try:
+        groups = get_tasks_metadata()
+    except Exception as e:
+        return f"读取三月七小助手任务列表失败：{e}"
+
     lines = ["【可用任务清单】"]
-    categories = [
-        ("完整运行", ["main"]),
-        ("日常", ["routine", "daily", "power"]),
-        ("货币战争", ["currencywars", "currencywarsloop", "currencywarstemp"]),
-        ("差分宇宙", ["divergent", "divergentloop", "divergenttemp", "universe", "universe_gui", "universe_update"]),
-        ("锄大地", ["fight", "fight_gui", "fight_update"]),
-        ("逐光捡金", ["forgottenhall", "purefiction", "apocalyptic"]),
-        ("其他", ["game", "game_update", "game_pre_download", "notify", "redemption", "screen_test"]),
-    ]
-    for cat_name, task_ids in categories:
-        items = []
-        for tid in task_ids:
-            name = TASK_DISPLAY_NAMES.get(tid, tid)
-            items.append(f"{name}({tid})")
-        lines.append(f"● {cat_name}：{'、'.join(items)}")
+    for group in groups:
+        items = [f"{sub['name']}({sub['id']})" for sub in group.get("sub_tasks", [])]
+        if items:
+            lines.append(f"● {group['name']}：{'、'.join(items)}")
 
     lines.append("\n使用示例：/启动 daily 或直接 /每日")
     return "\n".join(lines)
@@ -290,7 +211,7 @@ async def cmd_start(arg_str: str) -> str:
     if not task_id:
         return f"未识别的任务名称：{arg_str}\n发送 /任务 可查看完整任务列表。"
 
-    task_name = TASK_DISPLAY_NAMES.get(task_id, task_id)
+    task_name = get_task_display_names().get(task_id, task_id)
     success, msg = await process_manager.start_task(task_id)
     if success:
         return f"已成功启动任务：{task_name} ({task_id})"
@@ -333,12 +254,13 @@ def cmd_schedule() -> str:
     if not tasks:
         return "当前未配置任何定时任务。"
 
+    task_names = get_task_display_names()
     lines = ["【定时任务列表】"]
     for t in tasks:
         flag = "●" if t.get("enabled", True) else "○"
         status_suffix = "" if t.get("enabled", True) else " (已停用)"
         t_id = t.get("task", "")
-        t_name = TASK_DISPLAY_NAMES.get(t_id, t_id)
+        t_name = task_names.get(t_id, t_id)
         sched_desc = t.get("type", "daily")
         if t.get("type") == "daily":
             sched_desc = f"每日 {t.get('time', '08:00')}"
@@ -513,7 +435,8 @@ class OneBotServerManager:
     def get_status(self) -> Dict[str, Any]:
         cfg = load_webui_config()
         enabled = bool(cfg.get("onebot_server_enabled", False))
-        port = int(cfg.get("onebot_server_port") or 5701)
+        raw_port = cfg.get("onebot_server_port")
+        port = 5701 if raw_port is None or raw_port == "" else int(raw_port)
         host = str(cfg.get("onebot_server_host") or "127.0.0.1").strip()
         secret = str(cfg.get("onebot_server_secret") or "").strip()
         return {
@@ -532,7 +455,8 @@ class OneBotServerManager:
             if not cfg.get("onebot_server_enabled", False):
                 return
 
-            port = int(cfg.get("onebot_server_port") or 5701)
+            raw_port = cfg.get("onebot_server_port")
+            port = 5701 if raw_port is None or raw_port == "" else int(raw_port)
             host = str(cfg.get("onebot_server_host") or "127.0.0.1").strip()
             secret = str(cfg.get("onebot_server_secret") or "").strip()
             if port <= 0:

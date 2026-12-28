@@ -2533,6 +2533,109 @@
           </div>
         </div>
 
+        <!-- QQ 官方机器人通知推送 -->
+        <div class="setting-group" style="border-left: 4px solid #6366f1; margin-top: 18px;">
+          <div class="setting-group-header">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+              <div>
+                <h3 style="color: #4f46e5; display: flex; align-items: center; gap: 8px;">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+                  <span>QQ 官方机器人通知推送</span>
+                </h3>
+                <p style="margin-top: 4px; color: var(--text-muted);">仅需 AppID 与 AppSecret 即可主动推送消息，无需部署 NapCat / Lagrange 等第三方协议端</p>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button class="btn-secondary" style="background: white; border: 1px solid #6366f1; color: #4f46e5; padding: 7px 14px; font-size: 13px; font-weight: 600;" onclick="importQqBotFromM7A()">从三月七小助手设置导入</button>
+                <button id="qqbotTestBtn" class="btn-secondary" style="background: #eef2ff; border: 1px solid #c7d2fe; color: #4338ca; padding: 7px 14px; font-size: 13px; font-weight: 600;" onclick="testQqBotNotification()">发送测试消息</button>
+                <button class="quick-start-btn" style="width: auto; padding: 7px 18px; font-size: 13px; background: #6366f1;" onclick="saveWebUIOnlyConfig()">保存设置</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">启用 QQ 官方机器人推送 <span class="setting-key-tag">qqbot_enabled</span></div>
+              <div class="setting-desc">开启后系统事件将通过 QQ 开放平台官方机器人推送到指定单聊或群聊</div>
+            </div>
+            <div>
+              <label class="switch">
+                <input type="checkbox" id="webui_cfg_qqbot_enabled" onchange="saveWebUIOnlyConfig(true)">
+                <span class="slider-toggle"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">机器人 AppID <span class="setting-key-tag">qqbot_appid</span></div>
+              <div class="setting-desc">QQ 开放平台「开发设置」中的机器人 AppID</div>
+            </div>
+            <div>
+              <input type="text" id="webui_cfg_qqbot_appid" class="input-field" placeholder="例如: 102043218" style="width: 260px;" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">机器人 AppSecret <span class="setting-key-tag">qqbot_client_secret</span></div>
+              <div class="setting-desc">QQ 开放平台「开发设置」中的机器人 AppSecret（敏感凭证，请妥善保管）</div>
+            </div>
+            <div>
+              <input type="password" id="webui_cfg_qqbot_client_secret" class="input-field" placeholder="请输入 AppSecret" style="width: 260px;" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">单聊用户 openid <span class="setting-key-tag">qqbot_openid</span></div>
+              <div class="setting-desc">可选参数，接收单聊消息的用户 openid（非 QQ 号，可点击右侧按钮自动绑定）</div>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <input type="text" id="webui_cfg_qqbot_openid" class="input-field" placeholder="点击「绑定单聊」或手动填写" style="width: 260px;" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
+              <button id="qqbotBindUserBtn" class="btn-secondary" style="background: #eef2ff; border: 1px solid #c7d2fe; color: #4338ca; padding: 7px 12px; font-size: 12px; font-weight: 600; white-space: nowrap;" onclick="bindQqBotOpenId('user', 'webui')">绑定单聊</button>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">群聊 group_openid <span class="setting-key-tag">qqbot_group_openid</span></div>
+              <div class="setting-desc">可选参数，接收群消息的群 group_openid（非群号，可点击右侧按钮自动绑定）</div>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <input type="text" id="webui_cfg_qqbot_group_openid" class="input-field" placeholder="点击「绑定群聊」或手动填写" style="width: 260px;" onblur="saveWebUIOnlyConfig(true)" onkeydown="if(event.key==='Enter') saveWebUIOnlyConfig(true)">
+              <button id="qqbotBindGroupBtn" class="btn-secondary" style="background: #eef2ff; border: 1px solid #c7d2fe; color: #4338ca; padding: 7px 12px; font-size: 12px; font-weight: 600; white-space: nowrap;" onclick="bindQqBotOpenId('group', 'webui')">绑定群聊</button>
+            </div>
+          </div>
+
+          <div id="qqbotBindStatusWebui" style="display: none; margin: 4px 0 12px; padding: 10px 14px; border-radius: 8px; background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3; font-size: 13px; line-height: 1.6;"></div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">版本更新事件推送 <span class="setting-key-tag">qqbot_notify_update</span></div>
+              <div class="setting-desc">发现新版本发布或自动执行 git pull 完成时发送推送通知</div>
+            </div>
+            <div>
+              <label class="switch">
+                <input type="checkbox" id="webui_cfg_qqbot_notify_update" checked onchange="saveWebUIOnlyConfig(true)">
+                <span class="slider-toggle"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div>
+              <div class="setting-label">定时任务事件推送 <span class="setting-key-tag">qqbot_notify_schedule</span></div>
+              <div class="setting-desc">定时任务触发启动、执行完成或冲突跳过时发送推送通知</div>
+            </div>
+            <div>
+              <label class="switch">
+                <input type="checkbox" id="webui_cfg_qqbot_notify_schedule" checked onchange="saveWebUIOnlyConfig(true)">
+                <span class="slider-toggle"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+
         <!-- OneBot 机器人通知推送 -->
         <div class="setting-group" style="border-left: 4px solid #0284c7; margin-top: 18px;">
           <div class="setting-group-header">
@@ -2828,6 +2931,7 @@
     let editingNotifyTemplate = {};
     let globalUnknownItems = [];
     let globalInstanceNamesData = {};
+    let globalInstanceNamesError = '';
     let isAppInitialized = false;
 
     // 核心安全保护阀门：配置未成功从后端拉取前，绝对禁止任何保存写入
@@ -3011,15 +3115,18 @@
       const marks = [];
       if (info.has_exe) marks.push('March7th Assistant.exe');
       if (info.has_main) marks.push('main.py');
-      if (info.has_config) marks.push('config.yaml');
+      if (info.has_config) marks.push(info.config_rel_path || 'config.yaml');
       if (info.has_assets) marks.push('assets');
       if (info.version) marks.push('版本 ' + info.version);
 
       const parts = [];
-      parts.push(`${info.valid ? '目录可用' : '目录不可用'}：<b>${info.path}</b>`);
-      parts.push(`运行方式: ${modeText}`);
-      if (marks.length) parts.push(`已识别: ${marks.join(' / ')}`);
-      if (info.is_default) parts.push('未指定目录，使用 WebUI 程序所在目录');
+      if (!info.path) {
+        parts.push('未配置三月七小助手目录，请填写包含 main.py 或 March7th Assistant.exe 的文件夹路径');
+      } else {
+        parts.push(`${info.valid ? '目录可用' : '目录不可用'}：<b>${escapeHtml(info.path)}</b>`);
+        parts.push(`运行方式: ${modeText}`);
+        if (marks.length) parts.push(`已识别: ${marks.join(' / ')}`);
+      }
       el.innerHTML = parts.join(' · ');
       el.style.color = info.valid ? '#16a34a' : '#dc2626';
     }
@@ -3107,6 +3214,23 @@
           if (onebotGroupIdInput) onebotGroupIdInput.value = cfg.onebot_group_id || '';
           if (onebotNotifyUpdateToggle) onebotNotifyUpdateToggle.checked = (cfg.onebot_notify_update !== false);
           if (onebotNotifySchedToggle) onebotNotifySchedToggle.checked = (cfg.onebot_notify_schedule !== false);
+
+          // QQ 官方机器人设置字段
+          const qqbotEnableToggle = document.getElementById('webui_cfg_qqbot_enabled');
+          const qqbotAppIdInput = document.getElementById('webui_cfg_qqbot_appid');
+          const qqbotSecretInput = document.getElementById('webui_cfg_qqbot_client_secret');
+          const qqbotOpenIdInput = document.getElementById('webui_cfg_qqbot_openid');
+          const qqbotGroupOpenIdInput = document.getElementById('webui_cfg_qqbot_group_openid');
+          const qqbotNotifyUpdateToggle = document.getElementById('webui_cfg_qqbot_notify_update');
+          const qqbotNotifySchedToggle = document.getElementById('webui_cfg_qqbot_notify_schedule');
+
+          if (qqbotEnableToggle) qqbotEnableToggle.checked = !!cfg.qqbot_enabled;
+          if (qqbotAppIdInput) qqbotAppIdInput.value = cfg.qqbot_appid || '';
+          if (qqbotSecretInput) qqbotSecretInput.value = cfg.qqbot_client_secret || '';
+          if (qqbotOpenIdInput) qqbotOpenIdInput.value = cfg.qqbot_openid || '';
+          if (qqbotGroupOpenIdInput) qqbotGroupOpenIdInput.value = cfg.qqbot_group_openid || '';
+          if (qqbotNotifyUpdateToggle) qqbotNotifyUpdateToggle.checked = (cfg.qqbot_notify_update !== false);
+          if (qqbotNotifySchedToggle) qqbotNotifySchedToggle.checked = (cfg.qqbot_notify_schedule !== false);
 
           // OneBot 消息接收与指令控制
           const obServerEnable = document.getElementById('webui_cfg_onebot_server_enabled');
@@ -3207,6 +3331,13 @@
         onebot_group_id: onebotGroupId,
         onebot_notify_update: onebotNotifyUpdate,
         onebot_notify_schedule: onebotNotifySchedule,
+        qqbot_enabled: document.getElementById('webui_cfg_qqbot_enabled')?.checked || false,
+        qqbot_appid: (document.getElementById('webui_cfg_qqbot_appid')?.value || '').trim(),
+        qqbot_client_secret: (document.getElementById('webui_cfg_qqbot_client_secret')?.value || '').trim(),
+        qqbot_openid: (document.getElementById('webui_cfg_qqbot_openid')?.value || '').trim(),
+        qqbot_group_openid: (document.getElementById('webui_cfg_qqbot_group_openid')?.value || '').trim(),
+        qqbot_notify_update: document.getElementById('webui_cfg_qqbot_notify_update')?.checked !== false,
+        qqbot_notify_schedule: document.getElementById('webui_cfg_qqbot_notify_schedule')?.checked !== false,
         onebot_server_enabled: document.getElementById('webui_cfg_onebot_server_enabled')?.checked || false,
         onebot_server_port: parseInt(document.getElementById('webui_cfg_onebot_server_port')?.value) || 0,
         onebot_server_host: document.getElementById('webui_cfg_onebot_server_host')?.value || '127.0.0.1',
@@ -3238,8 +3369,11 @@
             updateSaveStatusIndicator('saved', 'WebUI 设置已自动同步');
           }
           fetchWebUIOnlyConfig();
-          // 重新读取可能随小助手目录变化的全量业务配置
-          fetchAllConfig();
+          // 重新读取可能随小助手目录变化的任务清单、副本列表与全量业务配置
+          loadTasks();
+          fetchInstanceNames().then(() => {
+            fetchAllConfig();
+          });
         } else {
           showToast(`保存失败: ${json.message}`);
         }
@@ -3298,6 +3432,152 @@
         showToast(`请求异常: ${e}`);
       } finally {
         if (btn) { btn.disabled = false; btn.innerText = originalText; }
+      }
+    }
+
+    async function importQqBotFromM7A() {
+      try {
+        const res = await fetch('/api/webui/notify/qqbot/import_config', { method: 'POST' });
+        const json = await res.json();
+        if (json.code === 0) {
+          showToast('已从三月七小助手设置导入 QQ 官方机器人配置');
+          fetchWebUIOnlyConfig();
+        } else {
+          showToast(`导入失败: ${json.message}`);
+        }
+      } catch (e) {
+        showToast(`导入异常: ${e}`);
+      }
+    }
+
+    async function testQqBotNotification() {
+      const btn = document.getElementById('qqbotTestBtn');
+      const originalText = btn ? btn.innerText : '发送测试消息';
+      if (btn) { btn.disabled = true; btn.innerText = '正在发送...'; }
+
+      const appid = (document.getElementById('webui_cfg_qqbot_appid')?.value || '').trim();
+      const clientSecret = (document.getElementById('webui_cfg_qqbot_client_secret')?.value || '').trim();
+      const openid = (document.getElementById('webui_cfg_qqbot_openid')?.value || '').trim();
+      const groupOpenid = (document.getElementById('webui_cfg_qqbot_group_openid')?.value || '').trim();
+
+      const payload = {
+        appid: appid,
+        client_secret: clientSecret,
+        openid: openid,
+        group_openid: groupOpenid,
+        title: '三月七小助手 - WebUI 测试推送',
+        message: '三月七小助手 QQ 官方机器人推送测试成功 🌸🎉'
+      };
+
+      try {
+        const res = await fetch('/api/webui/notify/qqbot/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const json = await res.json();
+        if (json.code === 0) {
+          showToast('QQ 官方机器人测试消息推送成功！');
+        } else {
+          showToast(`推送失败: ${json.message}`);
+        }
+      } catch (e) {
+        showToast(`请求异常: ${e}`);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = originalText; }
+      }
+    }
+
+    let qqbotBindingActive = false;
+
+    async function bindQqBotOpenId(mode, target = 'webui') {
+      if (qqbotBindingActive) {
+        showToast('正在监听绑定事件，请勿重复发起');
+        return;
+      }
+
+      const isWebui = target === 'webui';
+      const appidEl = isWebui
+        ? document.getElementById('webui_cfg_qqbot_appid')
+        : document.querySelector('[data-key="notify_qqbot_appid"]');
+      const secretEl = isWebui
+        ? document.getElementById('webui_cfg_qqbot_client_secret')
+        : document.querySelector('[data-key="notify_qqbot_client_secret"]');
+      const outEl = isWebui
+        ? document.getElementById(mode === 'user' ? 'webui_cfg_qqbot_openid' : 'webui_cfg_qqbot_group_openid')
+        : document.querySelector(`[data-key="${mode === 'user' ? 'notify_qqbot_openid' : 'notify_qqbot_group_openid'}"]`);
+      const statusEl = document.getElementById(isWebui ? 'qqbotBindStatusWebui' : 'qqbotBindStatusM7a');
+
+      const appid = (appidEl?.value || '').trim();
+      const clientSecret = (secretEl?.value || '').trim();
+      if (!appid || !clientSecret) {
+        showToast('请先填写机器人 AppID 与 AppSecret');
+        return;
+      }
+
+      const code = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+      const tip = mode === 'user'
+        ? `请在 60 秒内用 QQ 私聊机器人并发送验证码 ${code}（或直接添加机器人为好友）`
+        : `请在 60 秒内在群聊中 @ 机器人并发送验证码 ${code}，或将机器人拉进目标群`;
+
+      qqbotBindingActive = true;
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.style.background = '#eef2ff';
+        statusEl.style.borderColor = '#c7d2fe';
+        statusEl.style.color = '#3730a3';
+        statusEl.innerText = `⏳ 正在监听... ${tip}`;
+      }
+      showToast(tip);
+
+      try {
+        const res = await fetch('/api/webui/notify/qqbot/bind', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            appid: appid,
+            client_secret: clientSecret,
+            mode: mode,
+            verify_code: code,
+            save: isWebui
+          })
+        });
+        const json = await res.json();
+        if (json.code === 0 && json.data && json.data.value) {
+          const boundValue = json.data.value;
+          if (outEl) outEl.value = boundValue;
+          if (isWebui) {
+            fetchWebUIOnlyConfig();
+          } else {
+            const key = mode === 'user' ? 'notify_qqbot_openid' : 'notify_qqbot_group_openid';
+            onSettingFieldChange(key, boundValue, true);
+          }
+          if (statusEl) {
+            statusEl.style.background = '#ecfdf5';
+            statusEl.style.borderColor = '#a7f3d0';
+            statusEl.style.color = '#065f46';
+            statusEl.innerText = `✅ 绑定成功：${boundValue}`;
+          }
+          showToast('绑定成功！已自动填入并保存');
+        } else {
+          if (statusEl) {
+            statusEl.style.background = '#fef2f2';
+            statusEl.style.borderColor = '#fecaca';
+            statusEl.style.color = '#991b1b';
+            statusEl.innerText = `❌ ${json.message || '绑定失败'}`;
+          }
+          showToast(`绑定失败: ${json.message || '未知错误'}`);
+        }
+      } catch (e) {
+        if (statusEl) {
+          statusEl.style.background = '#fef2f2';
+          statusEl.style.borderColor = '#fecaca';
+          statusEl.style.color = '#991b1b';
+          statusEl.innerText = `❌ 请求异常: ${e}`;
+        }
+        showToast(`绑定请求异常: ${e}`);
+      } finally {
+        qqbotBindingActive = false;
       }
     }
 
@@ -3434,6 +3714,10 @@
         if (json.code === 0) {
           showToast('更新执行成功');
           checkWebUIUpdate(true);
+          loadTasks();
+          fetchInstanceNames().then(() => {
+            fetchAllConfig();
+          });
         } else {
           showToast(`更新失败: ${json.message}`);
         }
@@ -3449,12 +3733,26 @@
       try {
         const res = await fetch('/api/instance_names');
         const json = await res.json();
-        if (json.code === 0) {
-          globalInstanceNamesData = json.data || {};
+        if (res.ok && json.code === 0 && json.data && Object.keys(json.data).length > 0) {
+          globalInstanceNamesData = json.data;
+          globalInstanceNamesError = '';
+        } else {
+          globalInstanceNamesData = {};
+          globalInstanceNamesError = json.message || `加载副本数据失败 (HTTP ${res.status})`;
+          console.error('获取副本名称字典失败:', globalInstanceNamesError);
+          showToast(globalInstanceNamesError);
         }
       } catch (e) {
+        globalInstanceNamesData = {};
+        globalInstanceNamesError = `获取副本名称字典异常: ${e}`;
         console.error('获取副本名称字典失败', e);
+        showToast(globalInstanceNamesError);
       }
+    }
+
+    async function reloadInstanceNamesAndRender() {
+      await fetchInstanceNames();
+      renderCategorizedSettings(globalCategories, globalConfigValues);
     }
 
     // 标签栏滚轮横向滚动支持
@@ -3519,7 +3817,12 @@
 
       document.querySelectorAll('.setting-group-container').forEach(c => c.classList.remove('active'));
       const target = document.getElementById(`settingCategory-${catId}`);
-      if (target) target.classList.add('active');
+      if (target) {
+        target.classList.add('active');
+      } else {
+        const errPanel = document.getElementById('settingCategory-error');
+        if (errPanel) errPanel.classList.add('active');
+      }
     }
 
     // Toast 提示
@@ -3584,21 +3887,24 @@
       }
     });
 
-    // 任务卡片加载
+    // 任务卡片加载（完全从三月七小助手实时读取）
     async function loadTasks() {
+      const grid = document.getElementById('taskGrid');
+      const quickSelect = document.getElementById('quickTaskSelect');
       try {
         const res = await fetch('/api/tasks');
         const json = await res.json();
-        if (json.code === 0) {
-          const grid = document.getElementById('taskGrid');
-          grid.innerHTML = '';
+        if (res.ok && json.code === 0) {
+          if (grid) grid.innerHTML = '';
           const tasksData = json.data || [];
+          TASK_LABELS = {};
 
           tasksData.forEach(t => {
             const card = document.createElement('div');
             card.className = 'task-card';
             const subTasks = (t.sub_tasks && t.sub_tasks.length > 0) ? t.sub_tasks : [{ id: t.id, name: t.name, desc: t.desc }];
-            if (!cardSelectedTaskId[t.id]) {
+            subTasks.forEach(st => { TASK_LABELS[st.id] = st.name; });
+            if (!cardSelectedTaskId[t.id] || !subTasks.some(s => s.id === cardSelectedTaskId[t.id])) {
               cardSelectedTaskId[t.id] = subTasks[0].id;
             }
             const curSelectedId = cardSelectedTaskId[t.id];
@@ -3638,17 +3944,16 @@
 
             card.innerHTML = `
               <div class="task-avatar">
-                <img src="${t.avatar}" alt="${t.name}">
+                <img src="${t.avatar}" alt="${escapeHtml(t.name)}">
               </div>
-              <div class="task-name">${t.name}</div>
-              <div class="task-desc">${t.desc}</div>
+              <div class="task-name">${escapeHtml(t.name)}</div>
+              <div class="task-desc">${escapeHtml(t.desc)}</div>
               ${actionHtml}
             `;
-            grid.appendChild(card);
+            if (grid) grid.appendChild(card);
           });
 
           // 同步填充实时控制台的任务下拉框 quickTaskSelect
-          const quickSelect = document.getElementById('quickTaskSelect');
           if (quickSelect) {
             quickSelect.innerHTML = '';
             tasksData.forEach(t => {
@@ -3671,9 +3976,35 @@
               }
             });
           }
+          // 若定时任务列表先于任务字典返回，补刷一次使中文任务名立即生效
+          if (Array.isArray(schedTasks) && schedTasks.length > 0) {
+            renderSchedules();
+          }
+        } else {
+          const errMsg = json.message || `加载任务列表失败 (HTTP ${res.status})`;
+          TASK_LABELS = {};
+          if (grid) {
+            grid.innerHTML = `
+              <div style="grid-column: 1 / -1; padding: 18px 20px; border-radius: 12px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
+                <div>❌ ${escapeHtml(errMsg)}</div>
+                <div style="display: flex; gap: 8px;">
+                  <button class="btn-secondary" style="font-size: 12px; padding: 6px 12px;" onclick="loadTasks()">重试</button>
+                  <button class="quick-start-btn" style="width: auto; font-size: 12px; padding: 6px 14px;" onclick="switchTab('settings'); switchSettingCategory('webui_server');">前往配置目录</button>
+                </div>
+              </div>
+            `;
+          }
+          if (quickSelect) quickSelect.innerHTML = '<option value="">未加载到任务列表</option>';
         }
       } catch (e) {
         console.error('加载任务失败', e);
+        if (grid) {
+          grid.innerHTML = `
+            <div style="grid-column: 1 / -1; padding: 18px 20px; border-radius: 12px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c;">
+              ❌ 加载任务列表异常：${escapeHtml(String(e))}
+            </div>
+          `;
+        }
       }
     }
 
@@ -3794,15 +4125,22 @@
     }
 
     function escapeHtml(text) {
-      return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return String(text ?? '')
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
     // 读取全量分类与原始配置
     async function fetchAllConfig() {
+      const container = document.getElementById('settingsCategoryContainers');
+      const badge = document.getElementById('configCountBadge');
       try {
         const res = await fetch('/api/config');
         const json = await res.json();
-        if (json.code === 0) {
+        if (res.ok && json.code === 0) {
           const data = json.data;
           globalConfigValues = data.values || {};
           globalCategories = data.categories || [];
@@ -3810,13 +4148,34 @@
           globalNotifyTemplateFields = data.notify_template_fields || [];
           globalUnknownItems = data.unknown_items || [];
 
-          document.getElementById('configCountBadge').innerText = `(共包含 ${data.total_keys} 项配置)`;
+          if (badge) badge.innerText = `(共包含 ${data.total_keys} 项配置)`;
 
           renderCategorizedSettings(globalCategories, globalConfigValues);
           renderRawConfigExplorer(globalConfigValues);
+        } else {
+          const errMsg = json.message || `加载配置失败 (HTTP ${res.status})`;
+          if (badge) badge.innerText = '(加载失败)';
+          if (container) {
+            const isWebuiTab = currentCategory === 'webui_server' || currentCategory === 'raw_explorer';
+            container.innerHTML = `
+              <div class="setting-group-container ${isWebuiTab ? '' : 'active'}" id="settingCategory-error">
+                <div class="setting-group" style="border-left: 4px solid #ef4444;">
+                  <div style="padding: 16px; color: #b91c1c; font-size: 13px; line-height: 1.7; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                    <div>❌ ${escapeHtml(errMsg)}</div>
+                    <div style="display: flex; gap: 8px;">
+                      <button class="btn-secondary" style="font-size: 12px; padding: 6px 12px;" onclick="fetchAllConfig()">重试</button>
+                      <button class="quick-start-btn" style="width: auto; font-size: 12px; padding: 6px 14px;" onclick="switchSettingCategory('webui_server')">前往 WebUI 设置</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            `;
+          }
+          showToast(errMsg);
         }
       } catch (e) {
         console.error('获取配置失败', e);
+        showToast(`获取配置异常: ${e}`);
       }
     }
 
@@ -3978,7 +4337,7 @@
       `;
     }
 
-    // 推送各渠道卡片 HTML（22 种渠道，每个渠道为独立可展开卡片）
+    // 推送各渠道卡片 HTML（完全从三月七小助手实时加载，每个渠道为独立可展开卡片）
     function createNotifyProvidersCards(values) {
       if (!globalNotifyProviders || globalNotifyProviders.length === 0) return '';
 
@@ -3997,6 +4356,7 @@
           params.forEach(param => {
             const pKey = `notify_${pid}_${param.name}`;
             const curVal = values[pKey] !== undefined ? values[pKey] : '';
+            const placeholder = param.placeholder || param.title;
             let ctrlHtml = '';
 
             if (param.type === 'bool') {
@@ -4007,23 +4367,60 @@
                   <span class="slider-toggle"></span>
                 </label>
               `;
-            } else {
+            } else if (param.type === 'select' && Array.isArray(param.options) && param.options.length > 0) {
+              const strVal = String(curVal === null || curVal === undefined ? '' : curVal);
+              const optsHtml = ['<option value="">（默认 / 不设置）</option>']
+                .concat(param.options.map(opt => `<option value="${escapeHtml(opt)}" ${strVal === String(opt) ? 'selected' : ''}>${escapeHtml(opt)}</option>`))
+                .join('');
+              ctrlHtml = `
+                <select class="input-field" style="width: 260px;" data-key="${pKey}" onchange="onSettingFieldChange('${pKey}', this.value, true)">
+                  ${optsHtml}
+                </select>
+              `;
+            } else if (param.type === 'textarea') {
+              const strVal = typeof curVal === 'object' && curVal !== null ? JSON.stringify(curVal) : String(curVal === null || curVal === undefined ? '' : curVal);
+              ctrlHtml = `
+                <textarea class="input-field" rows="2" style="width: 260px; resize: vertical; font-family: monospace; font-size: 12px;" data-key="${pKey}" oninput="onSettingFieldChange('${pKey}', this.value, false)" onchange="onSettingFieldChange('${pKey}', this.value, true)" placeholder="${escapeHtml(placeholder)}">${escapeHtml(strVal)}</textarea>
+              `;
+            } else if (param.type === 'number') {
               const strVal = String(curVal === null || curVal === undefined ? '' : curVal);
               ctrlHtml = `
-                <input type="text" class="input-field" style="width: 260px;" data-key="${pKey}" value="${escapeHtml(strVal)}" oninput="onSettingFieldChange('${pKey}', this.value, false)" onchange="onSettingFieldChange('${pKey}', this.value, true)" placeholder="${escapeHtml(param.title)}">
+                <input type="number" class="input-field" style="width: 260px;" data-key="${pKey}" value="${escapeHtml(strVal)}" oninput="onSettingFieldChange('${pKey}', this.value === '' ? '' : Number(this.value), false)" onchange="onSettingFieldChange('${pKey}', this.value === '' ? '' : Number(this.value), true)" placeholder="${escapeHtml(placeholder)}">
+              `;
+            } else {
+              const strVal = String(curVal === null || curVal === undefined ? '' : curVal);
+              const inputType = param.type === 'password' ? 'password' : 'text';
+              ctrlHtml = `
+                <input type="${inputType}" class="input-field" style="width: 260px;" data-key="${pKey}" value="${escapeHtml(strVal)}" oninput="onSettingFieldChange('${pKey}', this.value, false)" onchange="onSettingFieldChange('${pKey}', this.value, true)" placeholder="${escapeHtml(placeholder)}">
               `;
             }
 
+            const reqMark = param.required ? '<span style="color: #ef4444; margin-left: 2px;">*</span>' : '';
             paramRowsHtml += `
               <div class="setting-item" style="padding: 10px 0;">
                 <div>
-                  <div class="setting-label">${escapeHtml(param.title)} <span class="setting-key-tag">${pKey}</span></div>
+                  <div class="setting-label">${escapeHtml(param.title)}${reqMark} <span class="setting-key-tag">${pKey}</span></div>
                   <div class="setting-desc">${escapeHtml(param.description || '')}</div>
                 </div>
                 <div>${ctrlHtml}</div>
               </div>
             `;
           });
+          if (pid === 'qqbot') {
+            paramRowsHtml += `
+              <div class="setting-item" style="padding: 10px 0;">
+                <div>
+                  <div class="setting-label">自动绑定收件标识</div>
+                  <div class="setting-desc">无需手动抓包查询：点击后 60 秒内私聊或在群聊 @ 机器人发送验证码即可自动填入</div>
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <button class="btn-secondary" style="background: #eef2ff; border: 1px solid #c7d2fe; color: #4338ca; padding: 6px 12px; font-size: 12px; font-weight: 600;" onclick="bindQqBotOpenId('user', 'm7a')">绑定单聊</button>
+                  <button class="btn-secondary" style="background: #eef2ff; border: 1px solid #c7d2fe; color: #4338ca; padding: 6px 12px; font-size: 12px; font-weight: 600;" onclick="bindQqBotOpenId('group', 'm7a')">绑定群聊</button>
+                </div>
+              </div>
+              <div id="qqbotBindStatusM7a" style="display: none; margin: 4px 0 8px; padding: 10px 14px; border-radius: 8px; background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3; font-size: 13px; line-height: 1.6;"></div>
+            `;
+          }
         }
 
         const imageBadge = p.support_image ? '<span class="badge-image">支持图片</span>' : '';
@@ -4205,6 +4602,27 @@
 
     // 副本名称设置卡片 HTML
     function createInstanceNamesCard(values) {
+      if (globalInstanceNamesError || Object.keys(globalInstanceNamesData).length === 0) {
+        const errMsg = globalInstanceNamesError || '未能从三月七小助手目录加载副本数据 (assets/config/instance_names.json)';
+        return `
+          <div class="custom-setting-card">
+            <div class="custom-card-header">
+              <div>
+                <div class="custom-card-title">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                  <span>副本名称设置 (instance_names)</span>
+                </div>
+                <div class="custom-card-desc">完全从三月七小助手目录实时读取副本清单</div>
+              </div>
+              <button class="btn-secondary" style="font-size: 12px; padding: 6px 12px;" onclick="reloadInstanceNamesAndRender()">重试加载</button>
+            </div>
+            <div style="margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 13px; line-height: 1.6;">
+              ❌ ${escapeHtml(errMsg)}
+            </div>
+          </div>
+        `;
+      }
+
       const curInstanceNames = values.instance_names || {};
       const types = ["拟造花萼（金）", "拟造花萼（赤）", "凝滞虚影", "侵蚀隧洞", "饰品提取", "历战余响"];
 
@@ -4293,6 +4711,12 @@
       document.getElementById('powerPlanCount').innerText = editingPowerPlan.length;
       container.innerHTML = '';
 
+      if (globalInstanceNamesError || Object.keys(globalInstanceNamesData).length === 0) {
+        const errMsg = globalInstanceNamesError || '未能从三月七小助手目录加载副本数据 (assets/config/instance_names.json)';
+        container.innerHTML = `<div style="font-size: 13px; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 12px 14px;">❌ ${escapeHtml(errMsg)}</div>`;
+        return;
+      }
+
       if (editingPowerPlan.length === 0) {
         container.innerHTML = `<div style="font-size: 13px; color: var(--text-muted); padding: 20px; text-align: center;">暂无计划，点击上方「+ 添加一行」添加体力刷取计划</div>`;
         return;
@@ -4336,12 +4760,16 @@
     }
 
     function addPowerPlanRow() {
+      if (globalInstanceNamesError || Object.keys(globalInstanceNamesData).length === 0) {
+        showToast(globalInstanceNamesError || '未能从三月七小助手目录加载副本数据，无法添加计划');
+        return;
+      }
       if (editingPowerPlan.length >= 8) {
         showToast('已达到最大计划数量限制 (最多 8 条)');
         return;
       }
       const defaultType = '拟造花萼（金）';
-      const defaultName = Object.keys(globalInstanceNamesData[defaultType] || {})[1] || '回忆之蕾';
+      const defaultName = Object.keys(globalInstanceNamesData[defaultType] || {})[1] || Object.keys(globalInstanceNamesData[defaultType] || {})[0] || '';
       editingPowerPlan.push([defaultType, defaultName, 10]);
       renderPowerPlanModalRows();
     }
@@ -4629,33 +5057,8 @@
     }
 
     // ============ 定时任务 ============
-    const TASK_LABELS = {
-      main: '完整运行',
-      routine: '日常完整流程',
-      daily: '每日实训',
-      power: '清体力',
-      currencywars: '货币战争',
-      currencywarsloop: '货币战争循环',
-      currencywarstemp: '货币战争中途接管',
-      divergent: '差分宇宙',
-      divergentloop: '差分宇宙循环',
-      divergenttemp: '差分宇宙中途接管',
-      universe: '模拟宇宙',
-      universe_gui: '模拟宇宙原生界面',
-      universe_update: '模拟宇宙更新',
-      fight: '锄大地',
-      fight_gui: '锄大地原生界面',
-      fight_update: '锄大地更新',
-      forgottenhall: '混沌回忆',
-      purefiction: '虚构叙事',
-      apocalyptic: '末日幻影',
-      game: '启动游戏',
-      game_update: '更新游戏',
-      game_pre_download: '预下载游戏',
-      notify: '测试消息推送',
-      redemption: '兑换码',
-      screen_test: '界面可切换性测试'
-    };
+    // 任务显示名映射由 /api/tasks 实时填充（完全来自三月七小助手）
+    let TASK_LABELS = {};
     const WEEK_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
     let schedTasks = [];
     let schedHistory = [];
