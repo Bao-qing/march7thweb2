@@ -34,8 +34,9 @@ DEFAULT_WEBUI_CONFIG: Dict[str, Any] = {
     "onebot_group_id": "",
     "onebot_notify_update": True,
     "onebot_notify_schedule": True,
-    # QQ 官方机器人推送配置
+    # QQ 官方机器人推送与指令接入配置
     "qqbot_enabled": False,
+    "qqbot_command_enabled": True,
     "qqbot_appid": "",
     "qqbot_client_secret": "",
     "qqbot_openid": "",

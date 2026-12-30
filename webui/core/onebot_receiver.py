@@ -143,9 +143,9 @@ def format_duration(seconds: float) -> str:
         return f"{m}分{sec}秒"
     return f"{sec}秒"
 
-def help_text() -> str:
+def help_text(platform_name: str = "OneBot") -> str:
     return (
-        "【三月七小助手 OneBot 控制台】\n"
+        f"【三月七小助手 {platform_name} 控制台】\n"
         "/状态                查看运行状态\n"
         "/任务                列出可用任务\n"
         "/启动 <任务名>       启动指定任务\n"
@@ -275,11 +275,11 @@ def cmd_schedule() -> str:
 
     return "\n".join(lines)
 
-async def dispatch_command(cmd: str, arg_str: str) -> Optional[str]:
+async def dispatch_command(cmd: str, arg_str: str, platform_name: str = "OneBot") -> Optional[str]:
     """核心命令分发器"""
     c = cmd.lower()
     if c in ("help", "帮助", "h", "?", "？"):
-        return help_text()
+        return help_text(platform_name)
 
     if c in ("status", "状态", "state"):
         return await cmd_status()

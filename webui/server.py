@@ -28,11 +28,11 @@ from .core.notifier import (
     import_onebot_from_march7th,
     send_qqbot_message,
     import_qqbot_from_march7th,
-    capture_qqbot_openid,
     QQBOT_BIND_TIMEOUT,
 )
 from .core.notify_tutorial import handle_notify_tutorial
 from .core.onebot_receiver import handle_onebot_request, onebot_receiver
+from .core.qqbot_receiver import qqbot_receiver
 
 # ===================== HTTP 认证中间件 =====================
 @web.middleware
@@ -331,6 +331,7 @@ async def handle_get_webui_config(request: web.Request):
         is_default=not bool(str(cfg.get("assistant_dir") or "").strip())
     )
     safe["onebot_server_status"] = onebot_receiver.get_status()
+    safe["qqbot_receiver_status"] = qqbot_receiver.get_status()
     return web.json_response({"code": 0, "data": safe})
 
 async def handle_check_assistant_dir(request: web.Request):
@@ -363,7 +364,7 @@ async def handle_save_webui_config(request: web.Request):
         "onebot_enabled", "onebot_endpoint",
         "onebot_token", "onebot_user_id", "onebot_group_id", "onebot_notify_update",
         "onebot_notify_schedule",
-        "qqbot_enabled", "qqbot_appid", "qqbot_client_secret",
+        "qqbot_enabled", "qqbot_command_enabled", "qqbot_appid", "qqbot_client_secret",
         "qqbot_openid", "qqbot_group_openid",
         "qqbot_notify_update", "qqbot_notify_schedule",
         "onebot_server_enabled", "onebot_server_port", "onebot_server_host",
@@ -380,7 +381,7 @@ async def handle_save_webui_config(request: web.Request):
             elif k in (
                 "auth_enabled", "auto_update_enabled", "onebot_enabled",
                 "onebot_notify_update", "onebot_notify_schedule",
-                "qqbot_enabled", "qqbot_notify_update", "qqbot_notify_schedule",
+                "qqbot_enabled", "qqbot_command_enabled", "qqbot_notify_update", "qqbot_notify_schedule",
                 "onebot_server_enabled", "onebot_server_reply_at"
             ):
                 updates[k] = bool(data[k])
@@ -405,6 +406,7 @@ async def handle_save_webui_config(request: web.Request):
     ok, msg = save_webui_config(updates)
     if ok:
         asyncio.create_task(onebot_receiver.reload())
+        asyncio.create_task(qqbot_receiver.reload())
     assistant_dir = get_assistant_dir()
     return web.json_response({
         "code": 0 if ok else 1,
@@ -479,7 +481,12 @@ async def handle_qqbot_test(request: web.Request):
 
 async def handle_qqbot_import(request: web.Request):
     ok, msg = import_qqbot_from_march7th()
+    if ok:
+        asyncio.create_task(qqbot_receiver.reload())
     return web.json_response({"code": 0 if ok else 1, "message": msg})
+
+async def handle_qqbot_status(request: web.Request):
+    return web.json_response({"code": 0, "data": qqbot_receiver.get_status()})
 
 _qqbot_bind_lock = asyncio.Lock()
 
@@ -507,7 +514,7 @@ async def handle_qqbot_bind(request: web.Request):
         return web.json_response({"code": 1, "message": "已有绑定监听正在进行中，请等待完成或超时后再试"}, status=409)
 
     async with _qqbot_bind_lock:
-        ok, result = await capture_qqbot_openid(
+        ok, result = await qqbot_receiver.capture_openid(
             appid=appid,
             client_secret=client_secret,
             mode=mode,
@@ -524,6 +531,7 @@ async def handle_qqbot_bind(request: web.Request):
             "qqbot_client_secret": client_secret,
             key: result,
         })
+        asyncio.create_task(qqbot_receiver.reload())
     return web.json_response({
         "code": 0,
         "message": "绑定成功",
@@ -597,6 +605,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/webui/notify/qqbot/test", handle_qqbot_test)
     app.router.add_post("/api/webui/notify/qqbot/import_config", handle_qqbot_import)
     app.router.add_post("/api/webui/notify/qqbot/bind", handle_qqbot_bind)
+    app.router.add_get("/api/webui/notify/qqbot/status", handle_qqbot_status)
 
     app.router.add_get("/api/notify/tutorial/{provider}", handle_notify_tutorial)
 
@@ -615,6 +624,7 @@ def create_app() -> web.Application:
         app_instance["scheduler_task"] = asyncio.create_task(scheduler.run_loop())
         app_instance["updater_task"] = asyncio.create_task(auto_update_loop())
         app_instance["onebot_receiver_task"] = asyncio.create_task(onebot_receiver.start())
+        app_instance["qqbot_receiver_task"] = asyncio.create_task(qqbot_receiver.start())
 
     async def on_cleanup(app_instance):
         if "scheduler_task" in app_instance:
@@ -623,7 +633,10 @@ def create_app() -> web.Application:
             app_instance["updater_task"].cancel()
         if "onebot_receiver_task" in app_instance:
             app_instance["onebot_receiver_task"].cancel()
+        if "qqbot_receiver_task" in app_instance:
+            app_instance["qqbot_receiver_task"].cancel()
         await onebot_receiver.stop()
+        await qqbot_receiver.stop()
         if process_manager.process and process_manager.process.returncode is None:
             await process_manager.stop_task()
 

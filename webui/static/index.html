@@ -2542,9 +2542,10 @@
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                   <span>QQ 官方机器人通知推送</span>
                 </h3>
-                <p style="margin-top: 4px; color: var(--text-muted);">仅需 AppID 与 AppSecret 即可主动推送消息，无需部署 NapCat / Lagrange 等第三方协议端</p>
+                <p style="margin-top: 4px; color: var(--text-muted);">仅需 AppID 与 AppSecret 即可主动推送消息并接入聊天指令控制，无需部署 NapCat / Lagrange 等第三方协议端</p>
               </div>
-              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                <span id="qqbotReceiverStatusBadge" style="font-size: 12px; padding: 4px 10px; border-radius: 6px; background: rgba(0,0,0,0.05); color: #64748b; font-weight: 600;">检测中...</span>
                 <button class="btn-secondary" style="background: white; border: 1px solid #6366f1; color: #4f46e5; padding: 7px 14px; font-size: 13px; font-weight: 600;" onclick="importQqBotFromM7A()">从三月七小助手设置导入</button>
                 <button id="qqbotTestBtn" class="btn-secondary" style="background: #eef2ff; border: 1px solid #c7d2fe; color: #4338ca; padding: 7px 14px; font-size: 13px; font-weight: 600;" onclick="testQqBotNotification()">发送测试消息</button>
                 <button class="quick-start-btn" style="width: auto; padding: 7px 18px; font-size: 13px; background: #6366f1;" onclick="saveWebUIOnlyConfig()">保存设置</button>
@@ -2560,6 +2561,19 @@
             <div>
               <label class="switch">
                 <input type="checkbox" id="webui_cfg_qqbot_enabled" onchange="saveWebUIOnlyConfig(true)">
+                <span class="slider-toggle"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item" id="qqbotCommandSettingRow">
+            <div>
+              <div class="setting-label">启用 QQ 官方机器人指令接入 <span class="setting-key-tag">qqbot_command_enabled</span></div>
+              <div class="setting-desc">默认开启，通过 QQ 开放平台网关长连接接收单聊或群聊 @ 指令并远程控制任务（仅在上方「启用 QQ 官方机器人推送」打开时真正生效）</div>
+            </div>
+            <div>
+              <label class="switch">
+                <input type="checkbox" id="webui_cfg_qqbot_command_enabled" checked onchange="saveWebUIOnlyConfig(true)">
                 <span class="slider-toggle"></span>
               </label>
             </div>
@@ -2633,6 +2647,14 @@
                 <span class="slider-toggle"></span>
               </label>
             </div>
+          </div>
+
+          <!-- QQ 官方机器人指令使用说明 -->
+          <div style="background: rgba(99, 102, 241, 0.06); border: 1px dashed rgba(99, 102, 241, 0.35); border-radius: 8px; padding: 12px 16px; margin-top: 14px; font-size: 12px; line-height: 1.7; color: #3730a3;">
+            <b>💡 QQ 官方机器人指令接入说明：</b><br>
+            • <b>生效条件：</b> 需同时开启「启用 QQ 官方机器人推送」与「启用 QQ 官方机器人指令接入」，且填写有效的 AppID / AppSecret；仅响应上方已绑定的单聊 <code style="background: #e0e7ff; padding: 1px 5px; border-radius: 3px;">openid</code> 与群聊 <code style="background: #e0e7ff; padding: 1px 5px; border-radius: 3px;">group_openid</code>。<br>
+            • <b>触发方式：</b> 单聊直接发送指令，群聊中 <code style="background: #e0e7ff; padding: 1px 5px; border-radius: 3px;">@机器人 /状态</code>；指令回复为被动消息，不消耗主动推送额度。<br>
+            • <b>可用指令：</b> <code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/状态</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/任务</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/启动 任务名</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/停止</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/日志 [行数]</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/定时</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/帮助</code>，以及 <code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/每日</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/清体力</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/差分宇宙</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/main</code> 等快捷任务指令。
           </div>
         </div>
 
@@ -2939,6 +2961,8 @@
     let isAssistantConfigLoaded = false;
     let statusTimer = null;
     let scheduleTimer = null;
+    let qqbotStatusPollTimer = null;
+    let qqbotStatusPollCount = 0;
 
     // 全局 Fetch 拦截器：直接将密码作为 Bearer Token 随所有请求发送
     const originalFetch = window.fetch;
@@ -2970,6 +2994,7 @@
       isAssistantConfigLoaded = false;
       if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
       if (scheduleTimer) { clearInterval(scheduleTimer); scheduleTimer = null; }
+      if (qqbotStatusPollTimer) { clearTimeout(qqbotStatusPollTimer); qqbotStatusPollTimer = null; }
       if (sseSource) { sseSource.close(); sseSource = null; }
 
       const appRoot = document.getElementById('appRoot');
@@ -3217,6 +3242,7 @@
 
           // QQ 官方机器人设置字段
           const qqbotEnableToggle = document.getElementById('webui_cfg_qqbot_enabled');
+          const qqbotCmdEnableToggle = document.getElementById('webui_cfg_qqbot_command_enabled');
           const qqbotAppIdInput = document.getElementById('webui_cfg_qqbot_appid');
           const qqbotSecretInput = document.getElementById('webui_cfg_qqbot_client_secret');
           const qqbotOpenIdInput = document.getElementById('webui_cfg_qqbot_openid');
@@ -3225,12 +3251,15 @@
           const qqbotNotifySchedToggle = document.getElementById('webui_cfg_qqbot_notify_schedule');
 
           if (qqbotEnableToggle) qqbotEnableToggle.checked = !!cfg.qqbot_enabled;
+          if (qqbotCmdEnableToggle) qqbotCmdEnableToggle.checked = (cfg.qqbot_command_enabled !== false);
           if (qqbotAppIdInput) qqbotAppIdInput.value = cfg.qqbot_appid || '';
           if (qqbotSecretInput) qqbotSecretInput.value = cfg.qqbot_client_secret || '';
           if (qqbotOpenIdInput) qqbotOpenIdInput.value = cfg.qqbot_openid || '';
           if (qqbotGroupOpenIdInput) qqbotGroupOpenIdInput.value = cfg.qqbot_group_openid || '';
           if (qqbotNotifyUpdateToggle) qqbotNotifyUpdateToggle.checked = (cfg.qqbot_notify_update !== false);
           if (qqbotNotifySchedToggle) qqbotNotifySchedToggle.checked = (cfg.qqbot_notify_schedule !== false);
+          qqbotStatusPollCount = 0;
+          renderQqBotReceiverStatus(cfg.qqbot_receiver_status);
 
           // OneBot 消息接收与指令控制
           const obServerEnable = document.getElementById('webui_cfg_onebot_server_enabled');
@@ -3332,6 +3361,7 @@
         onebot_notify_update: onebotNotifyUpdate,
         onebot_notify_schedule: onebotNotifySchedule,
         qqbot_enabled: document.getElementById('webui_cfg_qqbot_enabled')?.checked || false,
+        qqbot_command_enabled: document.getElementById('webui_cfg_qqbot_command_enabled')?.checked !== false,
         qqbot_appid: (document.getElementById('webui_cfg_qqbot_appid')?.value || '').trim(),
         qqbot_client_secret: (document.getElementById('webui_cfg_qqbot_client_secret')?.value || '').trim(),
         qqbot_openid: (document.getElementById('webui_cfg_qqbot_openid')?.value || '').trim(),
@@ -3433,6 +3463,62 @@
       } finally {
         if (btn) { btn.disabled = false; btn.innerText = originalText; }
       }
+    }
+
+    function renderQqBotReceiverStatus(st) {
+      const badge = document.getElementById('qqbotReceiverStatusBadge');
+      if (!badge) return;
+      if (qqbotStatusPollTimer) {
+        clearTimeout(qqbotStatusPollTimer);
+        qqbotStatusPollTimer = null;
+      }
+
+      const info = st || {};
+      const state = info.state || 'disabled';
+      badge.title = '';
+
+      if (state === 'connected') {
+        const botLabel = info.bot_name ? ` (${escapeHtml(info.bot_name)})` : '';
+        if (!info.has_target) {
+          badge.innerHTML = `<span style="color: #d97706;">● 指令已连接${botLabel}（待绑定目标）</span>`;
+          badge.style.background = 'rgba(217, 119, 6, 0.12)';
+        } else {
+          badge.innerHTML = `<span style="color: #059669;">● 指令已连接${botLabel}</span>`;
+          badge.style.background = 'rgba(16, 185, 129, 0.12)';
+        }
+      } else if (state === 'connecting') {
+        badge.innerHTML = '<span style="color: #4f46e5;">⏳ 指令网关连接中...</span>';
+        badge.style.background = 'rgba(99, 102, 241, 0.12)';
+        if (qqbotStatusPollCount < 6) {
+          qqbotStatusPollCount += 1;
+          qqbotStatusPollTimer = setTimeout(pollQqBotReceiverStatus, 1500);
+        }
+      } else if (state === 'error') {
+        const rawErr = String(info.error || '连接失败');
+        const shortErr = rawErr.length > 28 ? rawErr.slice(0, 28) + '…' : rawErr;
+        badge.innerHTML = `<span style="color: #dc2626;">⚠ 指令异常: ${escapeHtml(shortErr)}</span>`;
+        badge.style.background = 'rgba(220, 38, 38, 0.12)';
+        badge.title = rawErr;
+      } else if (state === 'waiting_push') {
+        badge.innerHTML = '<span style="color: #64748b;">○ 指令待生效（需开启推送）</span>';
+        badge.style.background = 'rgba(0, 0, 0, 0.05)';
+      } else if (state === 'missing_credentials') {
+        badge.innerHTML = '<span style="color: #ea580c;">⚠ 指令未连接（缺少 AppID/Secret）</span>';
+        badge.style.background = 'rgba(234, 88, 12, 0.12)';
+      } else {
+        badge.innerHTML = '<span style="color: #64748b;">○ 指令接入未启用</span>';
+        badge.style.background = 'rgba(0, 0, 0, 0.05)';
+      }
+    }
+
+    async function pollQqBotReceiverStatus() {
+      try {
+        const res = await fetch('/api/webui/notify/qqbot/status');
+        const json = await res.json();
+        if (json.code === 0) {
+          renderQqBotReceiverStatus(json.data);
+        }
+      } catch (e) {}
     }
 
     async function importQqBotFromM7A() {

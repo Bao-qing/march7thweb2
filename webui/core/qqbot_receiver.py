@@ -1,0 +1,562 @@
+import asyncio
+import json
+import re
+import time
+from collections import OrderedDict
+from typing import Any, Dict, Optional, Tuple
+import aiohttp
+
+from .config import load_webui_config
+from .notifier import (
+    QQBOT_BIND_TIMEOUT,
+    QQBOT_INTENTS,
+    _get_qqbot_access_token,
+    capture_qqbot_openid,
+    get_qqbot_gateway_url,
+    invalidate_qqbot_token_cache,
+    parse_qqbot_event,
+    reply_qqbot_message,
+)
+from .onebot_receiver import dispatch_command
+
+# 过滤 QQ 官方机器人群聊 @ 占位标签，例如 <@!123456> 或 <@!HEX_OPENID>
+_QQBOT_MENTION_RE = re.compile(r"<@!?[^>\s]+>")
+_RECENT_MSG_LIMIT = 200
+_MIN_BACKOFF = 3.0
+_MAX_BACKOFF = 60.0
+_AUTH_ERROR_BACKOFF = 30.0
+
+
+def extract_qqbot_command(raw_content: str) -> Optional[Tuple[str, str]]:
+    """提取 QQ 官方机器人消息中的指令名与参数（仅响应以 / 或 ／ 开头的消息）。"""
+    if not raw_content:
+        return None
+    cleaned = _QQBOT_MENTION_RE.sub("", str(raw_content)).strip()
+    if not cleaned:
+        return None
+
+    if cleaned.startswith("/"):
+        cmd_line = cleaned[1:].strip()
+    elif cleaned.startswith("／"):
+        cmd_line = cleaned[1:].strip()
+    else:
+        return None
+
+    if not cmd_line:
+        return None
+
+    parts = cmd_line.split(maxsplit=1)
+    cmd = parts[0]
+    arg_str = parts[1].strip() if len(parts) > 1 else ""
+    return cmd, arg_str
+
+
+class QqBotReceiverManager:
+    """QQ 官方机器人 WebSocket 长连接指令接收服务。
+
+    仅当「启用 QQ 官方机器人推送 (qqbot_enabled)」与
+    「启用 QQ 官方机器人指令接入 (qqbot_command_enabled)」同时开启，
+    且配置了 AppID 与 AppSecret 时才建立网关连接。
+    """
+
+    def __init__(self):
+        self._lock = asyncio.Lock()
+        self._task: Optional[asyncio.Task] = None
+        self._stop_event: Optional[asyncio.Event] = None
+        self._active_ws: Optional[aiohttp.ClientWebSocketResponse] = None
+        self._target_sig: Optional[Tuple[str, str]] = None
+        self._paused_for_bind: bool = False
+
+        self.state: str = "stopped"  # stopped | connecting | connected | error
+        self.bot_name: str = ""
+        self.last_error: str = ""
+        self._session_id: Optional[str] = None
+        self._seq: Optional[int] = None
+
+        self._recent_msg_ids: "OrderedDict[str, float]" = OrderedDict()
+        self._bind_waiter: Optional[Dict[str, Any]] = None
+        self._command_tasks: set = set()
+
+    @staticmethod
+    def _effective_credentials(cfg: Dict[str, Any]) -> Tuple[bool, str, str]:
+        push_enabled = bool(cfg.get("qqbot_enabled", False))
+        cmd_enabled = bool(cfg.get("qqbot_command_enabled", True))
+        appid = str(cfg.get("qqbot_appid") or "").strip()
+        secret = str(cfg.get("qqbot_client_secret") or "").strip()
+        effective = push_enabled and cmd_enabled and bool(appid) and bool(secret)
+        return effective, appid, secret
+
+    def get_status(self) -> Dict[str, Any]:
+        cfg = load_webui_config()
+        push_enabled = bool(cfg.get("qqbot_enabled", False))
+        cmd_enabled = bool(cfg.get("qqbot_command_enabled", True))
+        appid = str(cfg.get("qqbot_appid") or "").strip()
+        secret = str(cfg.get("qqbot_client_secret") or "").strip()
+        openid = str(cfg.get("qqbot_openid") or "").strip()
+        group_openid = str(cfg.get("qqbot_group_openid") or "").strip()
+        has_credentials = bool(appid and secret)
+        has_target = bool(openid or group_openid)
+        effective = push_enabled and cmd_enabled and has_credentials
+
+        if not cmd_enabled:
+            derived_state = "disabled"
+        elif not push_enabled:
+            derived_state = "waiting_push"
+        elif not has_credentials:
+            derived_state = "missing_credentials"
+        else:
+            derived_state = self.state
+
+        return {
+            "push_enabled": push_enabled,
+            "command_enabled": cmd_enabled,
+            "effective_enabled": push_enabled and cmd_enabled,
+            "has_credentials": has_credentials,
+            "has_target": has_target,
+            "state": derived_state,
+            "connected": effective and self.state == "connected",
+            "bot_name": self.bot_name if (effective and self.state == "connected") else "",
+            "error": self.last_error if (effective and self.state == "error") else "",
+        }
+
+    def is_connected_for(self, appid: str, client_secret: str) -> bool:
+        return (
+            self.state == "connected"
+            and self._target_sig == (appid, client_secret)
+            and self._active_ws is not None
+            and not self._active_ws.closed
+        )
+
+    async def start(self) -> None:
+        async with self._lock:
+            if self._paused_for_bind:
+                return
+            await self._sync_locked()
+
+    async def reload(self) -> None:
+        async with self._lock:
+            if self._paused_for_bind:
+                return
+            await self._sync_locked()
+
+    async def stop(self) -> None:
+        async with self._lock:
+            await self._stop_locked()
+
+    async def _sync_locked(self) -> None:
+        cfg = load_webui_config()
+        effective, appid, secret = self._effective_credentials(cfg)
+
+        if not effective:
+            if self._task is not None:
+                await self._stop_locked()
+            return
+
+        new_sig = (appid, secret)
+        if self._task is not None and not self._task.done() and self._target_sig == new_sig:
+            # 凭证与生效状态均未变更，保持现有长连接不断开
+            return
+
+        await self._stop_locked()
+        self._target_sig = new_sig
+        self._session_id = None
+        self._seq = None
+        self._stop_event = asyncio.Event()
+        self.state = "connecting"
+        self.last_error = ""
+        self.bot_name = ""
+        self._task = asyncio.create_task(self._run_loop(appid, secret, self._stop_event))
+
+    async def _stop_locked(self) -> None:
+        if self._stop_event is not None:
+            self._stop_event.set()
+
+        if self._active_ws is not None and not self._active_ws.closed:
+            try:
+                await self._active_ws.close()
+            except Exception:
+                pass
+        self._active_ws = None
+
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._task = None
+
+        self._cancel_bind_waiter(ConnectionError("QQ 官方机器人网关连接已停止"))
+        self._stop_event = None
+        self._target_sig = None
+        self.state = "stopped"
+        self.bot_name = ""
+        self.last_error = ""
+        self._session_id = None
+        self._seq = None
+
+    def _cancel_bind_waiter(self, exc: Exception) -> None:
+        waiter = self._bind_waiter
+        self._bind_waiter = None
+        if waiter is not None:
+            fut = waiter.get("future")
+            if fut is not None and not fut.done():
+                fut.set_exception(exc)
+
+    async def capture_openid(
+        self,
+        appid: str,
+        client_secret: str,
+        mode: str,
+        verify_code: Optional[str] = None,
+        timeout: float = QQBOT_BIND_TIMEOUT,
+    ) -> Tuple[bool, str]:
+        """与长连接指令接收服务协同获取 openid / group_openid，避免同 AppID 双连抢占会话。"""
+        appid = str(appid or "").strip()
+        client_secret = str(client_secret or "").strip()
+        if mode not in ("user", "group"):
+            return False, '绑定模式必须是 "user" 或 "group"'
+        if not appid or not client_secret:
+            return False, "请先填写机器人 AppID 与 AppSecret"
+
+        start_ts = time.monotonic()
+
+        # 情况 1：当前已用相同凭证保持在线连接，直接复用在线事件流完成零重连绑定
+        if self.is_connected_for(appid, client_secret):
+            loop = asyncio.get_running_loop()
+            future: asyncio.Future = loop.create_future()
+            self._bind_waiter = {
+                "mode": mode,
+                "verify_code": verify_code,
+                "future": future,
+            }
+            try:
+                value = await asyncio.wait_for(future, timeout=timeout)
+                return True, str(value)
+            except asyncio.TimeoutError:
+                if mode == "user":
+                    return False, f"绑定超时，请在 {int(timeout)} 秒内用 QQ 私聊机器人并发送验证码"
+                return False, f"绑定超时，请在 {int(timeout)} 秒内在群聊中 @ 机器人并发送验证码，或将机器人拉进目标群"
+            except ConnectionError:
+                # 在线连接中途断开：若还有充裕时间则继续走临时独立连接兜底
+                remaining = timeout - (time.monotonic() - start_ts)
+                if remaining < 5:
+                    return False, "网关连接中断，请重新发起绑定"
+                timeout = remaining
+            finally:
+                if self._bind_waiter and self._bind_waiter.get("future") is future:
+                    self._bind_waiter = None
+
+        # 情况 2：同 AppID 正在连接/重连中，先暂停长连接避免双连互踢，绑定结束后自动恢复
+        paused = False
+        async with self._lock:
+            if self._task is not None and self._target_sig is not None and self._target_sig[0] == appid:
+                self._paused_for_bind = True
+                paused = True
+                await self._stop_locked()
+
+        try:
+            return await capture_qqbot_openid(
+                appid=appid,
+                client_secret=client_secret,
+                mode=mode,
+                verify_code=verify_code,
+                timeout=timeout,
+            )
+        finally:
+            if paused:
+                async with self._lock:
+                    self._paused_for_bind = False
+                    await self._sync_locked()
+
+    async def _sleep_or_stop(self, stop_event: asyncio.Event, delay: float) -> bool:
+        """等待指定秒数，若提前收到停止信号返回 True。"""
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=delay)
+            return True
+        except asyncio.TimeoutError:
+            return False
+
+    async def _run_loop(self, appid: str, client_secret: str, stop_event: asyncio.Event) -> None:
+        backoff = _MIN_BACKOFF
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+            while not stop_event.is_set():
+                self.state = "connecting"
+                heartbeat_task: Optional[asyncio.Task] = None
+                sent_resume = False
+                auth_error = False
+
+                try:
+                    access_token = await _get_qqbot_access_token(session, appid, client_secret)
+                    gateway_url = await get_qqbot_gateway_url(session, access_token)
+
+                    async with session.ws_connect(gateway_url, heartbeat=None) as ws:
+                        self._active_ws = ws
+                        ack_state = {"missed": 0}
+
+                        async def _heartbeat_loop(interval_sec: float):
+                            while not stop_event.is_set() and not ws.closed:
+                                await asyncio.sleep(interval_sec)
+                                if stop_event.is_set() or ws.closed:
+                                    break
+                                if ack_state["missed"] >= 2:
+                                    print("[QQBotReceiver] 心跳连续超时，主动断开准备重连")
+                                    await ws.close()
+                                    break
+                                ack_state["missed"] += 1
+                                await ws.send_json({"op": 1, "d": self._seq})
+
+                        async for msg in ws:
+                            if stop_event.is_set():
+                                break
+                            if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                                break
+                            if msg.type != aiohttp.WSMsgType.TEXT:
+                                continue
+
+                            try:
+                                payload = json.loads(msg.data)
+                            except Exception:
+                                continue
+
+                            op = payload.get("op")
+                            if op == 10:  # Hello
+                                interval_ms = (payload.get("d") or {}).get("heartbeat_interval") or 45000
+                                if heartbeat_task:
+                                    heartbeat_task.cancel()
+                                heartbeat_task = asyncio.create_task(
+                                    _heartbeat_loop(max(float(interval_ms) / 1000.0, 1.0))
+                                )
+                                if self._session_id and self._seq is not None:
+                                    sent_resume = True
+                                    await ws.send_json({
+                                        "op": 6,
+                                        "d": {
+                                            "token": f"QQBot {access_token}",
+                                            "session_id": self._session_id,
+                                            "seq": self._seq,
+                                        },
+                                    })
+                                else:
+                                    sent_resume = False
+                                    await ws.send_json({
+                                        "op": 2,
+                                        "d": {
+                                            "token": f"QQBot {access_token}",
+                                            "intents": QQBOT_INTENTS,
+                                            "shard": [0, 1],
+                                        },
+                                    })
+                                continue
+
+                            if op == 11:  # Heartbeat ACK
+                                ack_state["missed"] = 0
+                                continue
+
+                            if op == 1:  # 服务端要求立即心跳
+                                await ws.send_json({"op": 1, "d": self._seq})
+                                continue
+
+                            if op == 7:  # 网关要求重连
+                                print("[QQBotReceiver] 收到网关重连指令 (op=7)，准备重新连接")
+                                break
+
+                            if op == 9:  # Invalid Session
+                                resumable = bool(payload.get("d"))
+                                if not resumable:
+                                    self._session_id = None
+                                    self._seq = None
+                                if not sent_resume:
+                                    auth_error = True
+                                    invalidate_qqbot_token_cache(appid, client_secret)
+                                    self.state = "error"
+                                    self.last_error = "鉴权失败或未开通单聊/群聊事件权限，请在 QQ 开放平台检查配置"
+                                    print(f"[QQBotReceiver] {self.last_error}")
+                                else:
+                                    print("[QQBotReceiver] 会话恢复失败 (op=9)，将重新鉴权连接")
+                                break
+
+                            if op != 0:
+                                continue
+
+                            if payload.get("s") is not None:
+                                self._seq = payload["s"]
+
+                            event_type = payload.get("t")
+                            event_data = payload.get("d") or {}
+
+                            if event_type == "READY":
+                                self._session_id = event_data.get("session_id") or self._session_id
+                                self.bot_name = str((event_data.get("user") or {}).get("username") or "").strip()
+                                self.state = "connected"
+                                self.last_error = ""
+                                backoff = _MIN_BACKOFF
+                                label = f"（{self.bot_name}）" if self.bot_name else ""
+                                print(f"[QQBotReceiver] 已连接 QQ 开放平台网关{label}，开始监听聊天指令")
+                                continue
+
+                            if event_type == "RESUMED":
+                                self.state = "connected"
+                                self.last_error = ""
+                                backoff = _MIN_BACKOFF
+                                print("[QQBotReceiver] QQ 开放平台网关会话已恢复")
+                                continue
+
+                            self._handle_dispatch_event(event_type, event_data, appid, client_secret, session)
+
+                except asyncio.CancelledError:
+                    break
+                except Exception as e:
+                    if not stop_event.is_set():
+                        self.state = "error"
+                        self.last_error = str(e)[:160]
+                        print(f"[QQBotReceiver] 网关连接异常: {self.last_error}")
+                finally:
+                    self._active_ws = None
+                    if heartbeat_task:
+                        heartbeat_task.cancel()
+                        try:
+                            await heartbeat_task
+                        except (asyncio.CancelledError, Exception):
+                            pass
+                    self._cancel_bind_waiter(ConnectionError("QQ 官方机器人网关连接中断"))
+
+                if stop_event.is_set():
+                    break
+
+                if not auth_error and self.state == "connected":
+                    self.state = "connecting"
+
+                wait_sec = _AUTH_ERROR_BACKOFF if auth_error else backoff
+                if await self._sleep_or_stop(stop_event, wait_sec):
+                    break
+                if not auth_error:
+                    backoff = min(backoff * 2.0, _MAX_BACKOFF)
+
+    def _remember_msg_id(self, msg_id: str) -> bool:
+        """记录已处理的 msg_id；若重复则返回 True。"""
+        if not msg_id:
+            return False
+        if msg_id in self._recent_msg_ids:
+            return True
+        self._recent_msg_ids[msg_id] = time.time()
+        while len(self._recent_msg_ids) > _RECENT_MSG_LIMIT:
+            self._recent_msg_ids.popitem(last=False)
+        return False
+
+    def _handle_dispatch_event(
+        self,
+        event_type: Optional[str],
+        data: Dict[str, Any],
+        appid: str,
+        client_secret: str,
+        session: aiohttp.ClientSession,
+    ) -> None:
+        # 1. 优先响应正在进行中的「绑定单聊 / 绑定群聊」监听
+        waiter = self._bind_waiter
+        if waiter is not None:
+            fut = waiter.get("future")
+            if fut is not None and not fut.done():
+                parsed = parse_qqbot_event(event_type, data)
+                if parsed:
+                    target_type, value, need_verify = parsed
+                    verify_code = waiter.get("verify_code")
+                    content_text = str(data.get("content") or "")
+                    if (
+                        target_type == waiter.get("mode")
+                        and value
+                        and (not need_verify or not verify_code or verify_code in content_text)
+                    ):
+                        self._bind_waiter = None
+                        fut.set_result(str(value))
+                        return
+
+        # 2. 仅处理单聊与群聊 @ 机器人消息事件
+        if event_type not in ("C2C_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE"):
+            return
+
+        msg_id = str(data.get("id") or "").strip()
+        if self._remember_msg_id(msg_id):
+            return
+
+        parsed_cmd = extract_qqbot_command(str(data.get("content") or ""))
+        if not parsed_cmd:
+            return
+        cmd, arg_str = parsed_cmd
+
+        # 3. 实时读取最新配置做开关与绑定目标白名单校验
+        cfg = load_webui_config()
+        if not cfg.get("qqbot_enabled", False) or not cfg.get("qqbot_command_enabled", True):
+            return
+
+        if event_type == "C2C_MESSAGE_CREATE":
+            target_type = "user"
+            target_id = str((data.get("author") or {}).get("user_openid") or "").strip()
+            allowed_target = str(cfg.get("qqbot_openid") or "").strip()
+            if not allowed_target or target_id != allowed_target:
+                print("[QQBotReceiver] 忽略未绑定单聊 openid 发来的指令（请先在 WebUI 绑定单聊）")
+                return
+        else:
+            target_type = "group"
+            target_id = str(data.get("group_openid") or "").strip()
+            allowed_target = str(cfg.get("qqbot_group_openid") or "").strip()
+            if not allowed_target or target_id != allowed_target:
+                print("[QQBotReceiver] 忽略未绑定群聊 group_openid 发来的指令（请先在 WebUI 绑定群聊）")
+                return
+
+        task = asyncio.create_task(
+            self._execute_and_reply(
+                appid=appid,
+                client_secret=client_secret,
+                target_type=target_type,
+                target_id=target_id,
+                msg_id=msg_id,
+                cmd=cmd,
+                arg_str=arg_str,
+                session=session,
+            )
+        )
+        self._command_tasks.add(task)
+        task.add_done_callback(self._command_tasks.discard)
+
+    async def _execute_and_reply(
+        self,
+        appid: str,
+        client_secret: str,
+        target_type: str,
+        target_id: str,
+        msg_id: str,
+        cmd: str,
+        arg_str: str,
+        session: Optional[aiohttp.ClientSession] = None,
+    ) -> None:
+        try:
+            reply_text = await dispatch_command(cmd, arg_str, platform_name="QQ 官方机器人")
+        except Exception as e:
+            reply_text = f"指令执行发生异常：{e}"
+
+        if not reply_text:
+            return
+
+        ok, detail = await reply_qqbot_message(
+            appid=appid,
+            client_secret=client_secret,
+            target_type=target_type,
+            target_id=target_id,
+            content=reply_text,
+            msg_id=msg_id,
+            msg_seq=1,
+            session=session,
+        )
+        if not ok:
+            log_msg = f"[QQBotReceiver] 回复指令 /{cmd} 失败：{detail}"
+            print(log_msg)
+            try:
+                from .process_manager import process_manager
+                await process_manager.broadcast_log(log_msg, "stderr")
+            except Exception:
+                pass
+
+
+# 单例服务对象
+qqbot_receiver = QqBotReceiverManager()

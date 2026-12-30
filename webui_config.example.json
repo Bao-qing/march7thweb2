@@ -18,6 +18,7 @@
   "onebot_notify_update": true,
   "onebot_notify_schedule": true,
   "qqbot_enabled": false,
+  "qqbot_command_enabled": true,
   "qqbot_appid": "",
   "qqbot_client_secret": "",
   "qqbot_openid": "",

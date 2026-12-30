@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import re
 import time
 import aiohttp
 from typing import Dict, Any, Tuple, Optional
@@ -14,6 +15,7 @@ QQBOT_INTENTS = 1 << 25  # GROUP_AND_C2C_EVENT：单聊/群聊消息与机器人
 QQBOT_TOKEN_EXPIRE_MARGIN = 60  # access_token 提前 60 秒视为过期
 QQBOT_MAX_CONTENT_LENGTH = 2000  # 主动消息正文长度上限
 QQBOT_BIND_TIMEOUT = 60  # 自动绑定 openid 超时时间（秒）
+_QQBOT_URL_RE = re.compile(r"https?://[^\s<>\"'\]）)]+", re.IGNORECASE)
 
 # access_token 缓存：{(appid, secret_hash): (access_token, 有效截止时间戳)}
 _qqbot_token_cache: Dict[Tuple[str, str], Tuple[str, float]] = {}
@@ -175,6 +177,130 @@ async def _get_qqbot_access_token(
     return token
 
 
+def invalidate_qqbot_token_cache(appid: str, client_secret: str) -> None:
+    """清除指定凭证对应的 access_token 缓存。"""
+    secret_hash = hashlib.sha256(client_secret.encode("utf-8")).hexdigest()
+    _qqbot_token_cache.pop((appid, secret_hash), None)
+
+
+async def get_qqbot_gateway_url(session: aiohttp.ClientSession, access_token: str) -> str:
+    """获取 QQ 官方机器人 WebSocket 网关地址。"""
+    async with session.get(
+        QQBOT_GATEWAY_API,
+        headers={"Authorization": f"QQBot {access_token}"},
+    ) as resp:
+        text = await resp.text()
+        try:
+            gw_data = json.loads(text)
+        except Exception:
+            gw_data = None
+        if resp.status < 400 and isinstance(gw_data, dict) and gw_data.get("url"):
+            return str(gw_data["url"])
+        detail = text.strip() or f"HTTP {resp.status}"
+        raise RuntimeError(f"获取网关地址失败: {detail}")
+
+
+def _sanitize_qqbot_urls(text: str) -> str:
+    """将消息中的 URL 脱敏为纯文本，避免触发 QQ 开放平台禁止外链校验。"""
+    def _replace(match: re.Match) -> str:
+        raw = match.group(0)
+        return raw.replace("://", "：//").replace(".", "·")
+    return _QQBOT_URL_RE.sub(_replace, text)
+
+
+def _is_qqbot_token_error(err_text: str) -> bool:
+    lower = err_text.lower()
+    return "11244" in lower or "http 401" in lower or "invalid token" in lower or "token" in lower and "expired" in lower
+
+
+def _is_qqbot_url_error(err_text: str) -> bool:
+    lower = err_text.lower()
+    return "40054005" in lower or "304003" in lower or "url" in lower or "链接" in err_text
+
+
+async def reply_qqbot_message(
+    appid: str,
+    client_secret: str,
+    target_type: str,
+    target_id: str,
+    content: str,
+    msg_id: Optional[str] = None,
+    msg_seq: int = 1,
+    session: Optional[aiohttp.ClientSession] = None,
+) -> Tuple[bool, str]:
+    """通过 QQ 官方机器人发送被动回复消息（携带 msg_id 不消耗主动推送额度）。"""
+    appid = str(appid or "").strip()
+    client_secret = str(client_secret or "").strip()
+    target_id = str(target_id or "").strip()
+    text = str(content or "").strip()
+
+    if not appid or not client_secret:
+        return False, "请先配置机器人 AppID 和 AppSecret"
+    if not target_id:
+        return False, "缺少回复目标标识"
+    if not text:
+        return False, "回复内容为空"
+
+    if target_type == "user":
+        url = f"{QQBOT_API_BASE}/v2/users/{target_id}/messages"
+    elif target_type == "group":
+        url = f"{QQBOT_API_BASE}/v2/groups/{target_id}/messages"
+    else:
+        return False, f"不支持的目标类型: {target_type}"
+
+    if len(text) > QQBOT_MAX_CONTENT_LENGTH:
+        text = text[: QQBOT_MAX_CONTENT_LENGTH - 1] + "…"
+
+    async def _send_with_session(client_session: aiohttp.ClientSession) -> Tuple[bool, str]:
+        nonlocal msg_seq
+        payload: Dict[str, Any] = {"content": text, "msg_type": 0}
+        if msg_id:
+            payload["msg_id"] = msg_id
+            payload["msg_seq"] = max(1, int(msg_seq))
+
+        try:
+            access_token = await _get_qqbot_access_token(client_session, appid, client_secret)
+        except Exception as e:
+            return False, str(e)
+
+        try:
+            await _qqbot_post_json(client_session, url, payload, access_token=access_token)
+            return True, "回复成功"
+        except Exception as e:
+            err_str = str(e)
+            # token 失效时清缓存并重试一次
+            if _is_qqbot_token_error(err_str):
+                invalidate_qqbot_token_cache(appid, client_secret)
+                try:
+                    access_token = await _get_qqbot_access_token(client_session, appid, client_secret)
+                    await _qqbot_post_json(client_session, url, payload, access_token=access_token)
+                    return True, "回复成功"
+                except Exception as retry_err:
+                    err_str = str(retry_err)
+
+            # 日志等内容含 URL 被 QQ 开放平台拦截时，脱敏 URL 后用递增 msg_seq 重试一次
+            if _is_qqbot_url_error(err_str):
+                sanitized = _sanitize_qqbot_urls(text)
+                if sanitized != text:
+                    retry_payload = dict(payload)
+                    retry_payload["content"] = sanitized[:QQBOT_MAX_CONTENT_LENGTH]
+                    if msg_id:
+                        retry_payload["msg_seq"] = max(1, int(msg_seq)) + 1
+                    try:
+                        await _qqbot_post_json(client_session, url, retry_payload, access_token=access_token)
+                        return True, "回复成功（已自动脱敏链接）"
+                    except Exception as retry_err:
+                        err_str = str(retry_err)
+
+            return False, err_str[:300]
+
+    if session is not None and not session.closed:
+        return await _send_with_session(session)
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as own_session:
+        return await _send_with_session(own_session)
+
+
 def parse_qqbot_event(event_type: Optional[str], data: Dict[str, Any]) -> Optional[Tuple[str, Optional[str], bool]]:
     """解析 QQ 开放平台网关事件中的收件标识。
 
@@ -295,19 +421,7 @@ async def capture_qqbot_openid(
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
         try:
             access_token = await _get_qqbot_access_token(session, appid, client_secret)
-            async with session.get(
-                QQBOT_GATEWAY_API,
-                headers={"Authorization": f"QQBot {access_token}"},
-            ) as resp:
-                text = await resp.text()
-                try:
-                    gw_data = json.loads(text)
-                except Exception:
-                    gw_data = None
-                if resp.status >= 400 or not isinstance(gw_data, dict) or not gw_data.get("url"):
-                    detail = text.strip() or f"HTTP {resp.status}"
-                    return False, f"获取网关地址失败: {detail}"
-                gateway_url = gw_data["url"]
+            gateway_url = await get_qqbot_gateway_url(session, access_token)
         except Exception as e:
             return False, str(e)
 
