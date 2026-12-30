@@ -3,21 +3,23 @@ import json
 import re
 import time
 from collections import OrderedDict
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import aiohttp
 
 from .config import load_webui_config
 from .notifier import (
+    QQBOT_API_BASE,
     QQBOT_BIND_TIMEOUT,
     QQBOT_INTENTS,
     _get_qqbot_access_token,
+    _is_qqbot_token_error,
     capture_qqbot_openid,
     get_qqbot_gateway_url,
     invalidate_qqbot_token_cache,
     parse_qqbot_event,
     reply_qqbot_message,
 )
-from .onebot_receiver import dispatch_command
+from .onebot_receiver import dispatch_command, get_task_display_names
 
 # 过滤 QQ 官方机器人群聊 @ 占位标签，例如 <@!123456> 或 <@!HEX_OPENID>
 _QQBOT_MENTION_RE = re.compile(r"<@!?[^>\s]+>")
@@ -25,6 +27,271 @@ _RECENT_MSG_LIMIT = 200
 _MIN_BACKOFF = 3.0
 _MAX_BACKOFF = 60.0
 _AUTH_ERROR_BACKOFF = 30.0
+QQBOT_SHORTCUT_PANEL_REMARK = "march7thweb2"
+
+# 指令面板常用任务快捷项：(任务ID, 指令名, 描述)
+_PANEL_TASK_PRESETS: List[Tuple[str, str, str]] = [
+    ("main", "/一键运行", "执行完整一条龙任务"),
+    ("daily", "/每日", "执行每日实训"),
+    ("power", "/体力", "清理开拓力"),
+    ("divergent", "/差分", "运行差分宇宙"),
+    ("fight", "/跑图", "执行锄大地跑图"),
+    ("forgottenhall", "/混沌", "挑战混沌回忆"),
+    ("purefiction", "/虚构", "挑战虚构叙事"),
+    ("apocalyptic", "/末日", "挑战末日幻影"),
+]
+
+# 单聊底部菜单「日常任务」子菜单项：(任务ID, 菜单按钮名, 发送指令)
+_MENU_TASK_PRESETS: List[Tuple[str, str, str]] = [
+    ("main", "一键运行", "/一键运行"),
+    ("daily", "每日实训", "/每日"),
+    ("power", "清理体力", "/体力"),
+    ("divergent", "差分宇宙", "/差分"),
+    ("fight", "锄大地跑图", "/跑图"),
+]
+
+
+def build_qqbot_menu_payload() -> Dict[str, Any]:
+    """构建 QQ 官方机器人单聊底部自定义菜单（PUT /v2/menu）。"""
+    available = get_task_display_names()
+    task_sub_items = [
+        {"name": label, "type": "send_message", "send_message": cmd}
+        for tid, label, cmd in _MENU_TASK_PRESETS
+        if not available or tid in available
+    ]
+    if not task_sub_items:
+        task_sub_items = [
+            {"name": label, "type": "send_message", "send_message": cmd}
+            for _, label, cmd in _MENU_TASK_PRESETS
+        ]
+
+    return {
+        "menu": {
+            "items": [
+                {"name": "运行状态", "type": "send_message", "send_message": "/状态"},
+                {
+                    "name": "日常任务",
+                    "type": "menu",
+                    "sub_menu_items": task_sub_items[:5],
+                },
+                {
+                    "name": "控制管理",
+                    "type": "menu",
+                    "sub_menu_items": [
+                        {"name": "停止当前任务", "type": "send_message", "send_message": "/停止"},
+                        {"name": "查看最新日志", "type": "send_message", "send_message": "/日志"},
+                        {"name": "查看定时任务", "type": "send_message", "send_message": "/定时"},
+                        {"name": "全部任务列表", "type": "send_message", "send_message": "/任务"},
+                        {"name": "指令使用帮助", "type": "send_message", "send_message": "/帮助"},
+                    ],
+                },
+            ]
+        }
+    }
+
+
+def build_qqbot_panel_items() -> List[Dict[str, Any]]:
+    """构建 QQ 官方机器人指令面板条目（单聊/群聊 / 快捷栏，最多 20 项）。"""
+    items: List[Dict[str, Any]] = [
+        {"type": "command", "name": "/状态", "desc": "查看运行状态与下次定时", "only_admin": False},
+        {"type": "command", "name": "/任务", "desc": "列出全部可用任务", "only_admin": False},
+        {"type": "command", "name": "/启动", "desc": "启动指定任务（后接任务名）", "only_admin": False},
+        {"type": "command", "name": "/停止", "desc": "停止当前正在运行的任务", "only_admin": False},
+        {"type": "command", "name": "/日志", "desc": "查看控制台最新日志", "only_admin": False},
+        {"type": "command", "name": "/定时", "desc": "查看定时任务列表", "only_admin": False},
+        {"type": "command", "name": "/帮助", "desc": "查看可用指令说明", "only_admin": False},
+    ]
+
+    available = get_task_display_names()
+    for tid, cmd_name, desc in _PANEL_TASK_PRESETS:
+        if available and tid not in available:
+            continue
+        items.append({
+            "type": "command",
+            "name": cmd_name,
+            "desc": desc,
+            "only_admin": False,
+        })
+    return items[:20]
+
+
+async def _qqbot_api_request(
+    session: aiohttp.ClientSession,
+    appid: str,
+    client_secret: str,
+    method: str,
+    path: str,
+    payload: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """调用 QQ 开放平台 v2 REST 接口（支持自动鉴权与 token 失效重试）。"""
+    url = f"{QQBOT_API_BASE}{path}"
+
+    async def _once() -> Dict[str, Any]:
+        token = await _get_qqbot_access_token(session, appid, client_secret)
+        headers = {"Authorization": f"QQBot {token}"}
+        kwargs: Dict[str, Any] = {"headers": headers}
+        if payload is not None:
+            headers["Content-Type"] = "application/json"
+            kwargs["json"] = payload
+        async with session.request(method, url, **kwargs) as resp:
+            text = await resp.text()
+            try:
+                data = json.loads(text) if text.strip() else {}
+            except Exception:
+                data = None
+            if resp.status < 400 and isinstance(data, dict) and not data.get("code"):
+                return data
+            detail = text.strip() or f"HTTP {resp.status}"
+            raise RuntimeError(detail)
+
+    try:
+        return await _once()
+    except Exception as e:
+        if _is_qqbot_token_error(str(e)):
+            invalidate_qqbot_token_cache(appid, client_secret)
+            return await _once()
+        raise
+
+
+async def sync_qqbot_shortcuts(
+    appid: Optional[str] = None,
+    client_secret: Optional[str] = None,
+) -> Tuple[bool, str, Dict[str, Any]]:
+    """幂等同步 QQ 官方机器人单聊底部菜单与单聊/群聊指令面板（/ 快捷栏）。"""
+    cfg = load_webui_config()
+    eff_appid = str(appid if appid is not None else cfg.get("qqbot_appid") or "").strip()
+    eff_secret = str(client_secret if client_secret is not None else cfg.get("qqbot_client_secret") or "").strip()
+    if not eff_appid or not eff_secret:
+        return False, "请先填写机器人 AppID 与 AppSecret", {}
+
+    menu_payload = build_qqbot_menu_payload()
+    panel_items = build_qqbot_panel_items()
+    detail: Dict[str, Any] = {"menu_version": None, "panels": {}}
+    errors: List[str] = []
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+        # 1. 更新单聊底部自定义菜单
+        try:
+            menu_resp = await _qqbot_api_request(
+                session, eff_appid, eff_secret, "PUT", "/v2/menu", menu_payload
+            )
+            detail["menu_version"] = menu_resp.get("version")
+        except Exception as e:
+            errors.append(f"单聊菜单同步失败: {str(e)[:180]}")
+
+        # 2. 幂等同步单聊与群聊指令面板
+        for scope in ("c2c", "group"):
+            scope_label = "单聊" if scope == "c2c" else "群聊"
+            try:
+                list_resp = await _qqbot_api_request(
+                    session, eff_appid, eff_secret, "GET", f"/v2/panels?scope={scope}"
+                )
+                records = list_resp.get("records") or []
+                matched_ids = [
+                    str(rec.get("panel_id"))
+                    for rec in records
+                    if isinstance(rec, dict)
+                    and rec.get("panel_id")
+                    and (rec.get("panel") or {}).get("remark") == QQBOT_SHORTCUT_PANEL_REMARK
+                ]
+
+                panel_body = {"remark": QQBOT_SHORTCUT_PANEL_REMARK, "items": panel_items}
+                if matched_ids:
+                    primary_id = matched_ids[0]
+                    await _qqbot_api_request(
+                        session,
+                        eff_appid,
+                        eff_secret,
+                        "PUT",
+                        f"/v2/panels/{primary_id}",
+                        {"panel": panel_body},
+                    )
+                    # 清理历史多余的同标识面板，避免占用 20 个配额
+                    for dup_id in matched_ids[1:]:
+                        try:
+                            await _qqbot_api_request(
+                                session, eff_appid, eff_secret, "DELETE", f"/v2/panels/{dup_id}"
+                            )
+                        except Exception:
+                            pass
+                    detail["panels"][scope] = {"action": "updated", "panel_id": primary_id}
+                else:
+                    created = await _qqbot_api_request(
+                        session,
+                        eff_appid,
+                        eff_secret,
+                        "POST",
+                        "/v2/panels",
+                        {
+                            "scope": scope,
+                            "target_type": "all",
+                            "panel": panel_body,
+                        },
+                    )
+                    detail["panels"][scope] = {
+                        "action": "created",
+                        "panel_id": created.get("panel_id", ""),
+                    }
+            except Exception as e:
+                errors.append(f"{scope_label}指令面板同步失败: {str(e)[:180]}")
+
+    if errors:
+        return False, "；".join(errors), detail
+    return (
+        True,
+        f"快捷栏同步成功：已更新单聊底部菜单与单聊/群聊指令面板（共 {len(panel_items)} 条指令）",
+        detail,
+    )
+
+
+async def clear_qqbot_shortcuts(
+    appid: Optional[str] = None,
+    client_secret: Optional[str] = None,
+) -> Tuple[bool, str]:
+    """清空由本 WebUI 注册的 QQ 官方机器人底部菜单与指令面板。"""
+    cfg = load_webui_config()
+    eff_appid = str(appid if appid is not None else cfg.get("qqbot_appid") or "").strip()
+    eff_secret = str(client_secret if client_secret is not None else cfg.get("qqbot_client_secret") or "").strip()
+    if not eff_appid or not eff_secret:
+        return False, "请先填写机器人 AppID 与 AppSecret"
+
+    errors: List[str] = []
+    removed_panels = 0
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+        try:
+            await _qqbot_api_request(
+                session, eff_appid, eff_secret, "PUT", "/v2/menu", {"menu": {"items": []}}
+            )
+        except Exception as e:
+            errors.append(f"清空单聊菜单失败: {str(e)[:180]}")
+
+        for scope in ("c2c", "group"):
+            scope_label = "单聊" if scope == "c2c" else "群聊"
+            try:
+                list_resp = await _qqbot_api_request(
+                    session, eff_appid, eff_secret, "GET", f"/v2/panels?scope={scope}"
+                )
+                for rec in list_resp.get("records") or []:
+                    if (
+                        isinstance(rec, dict)
+                        and rec.get("panel_id")
+                        and (rec.get("panel") or {}).get("remark") == QQBOT_SHORTCUT_PANEL_REMARK
+                    ):
+                        await _qqbot_api_request(
+                            session,
+                            eff_appid,
+                            eff_secret,
+                            "DELETE",
+                            f"/v2/panels/{rec['panel_id']}",
+                        )
+                        removed_panels += 1
+            except Exception as e:
+                errors.append(f"清空{scope_label}指令面板失败: {str(e)[:180]}")
+
+    if errors:
+        return False, "；".join(errors)
+    return True, f"已清空单聊底部菜单并移除 {removed_panels} 个快捷指令面板"
 
 
 def extract_qqbot_command(raw_content: str) -> Optional[Tuple[str, str]]:

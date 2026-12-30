@@ -32,7 +32,11 @@ from .core.notifier import (
 )
 from .core.notify_tutorial import handle_notify_tutorial
 from .core.onebot_receiver import handle_onebot_request, onebot_receiver
-from .core.qqbot_receiver import qqbot_receiver
+from .core.qqbot_receiver import (
+    qqbot_receiver,
+    sync_qqbot_shortcuts,
+    clear_qqbot_shortcuts,
+)
 
 # ===================== HTTP 认证中间件 =====================
 @web.middleware
@@ -488,6 +492,36 @@ async def handle_qqbot_import(request: web.Request):
 async def handle_qqbot_status(request: web.Request):
     return web.json_response({"code": 0, "data": qqbot_receiver.get_status()})
 
+async def handle_qqbot_sync_shortcuts(request: web.Request):
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+
+    appid = data.get("appid") if data.get("appid") is not None else data.get("qqbot_appid")
+    client_secret = (
+        data.get("client_secret")
+        if data.get("client_secret") is not None
+        else data.get("qqbot_client_secret")
+    )
+    ok, msg, detail = await sync_qqbot_shortcuts(appid=appid, client_secret=client_secret)
+    return web.json_response({"code": 0 if ok else 1, "message": msg, "data": detail})
+
+async def handle_qqbot_clear_shortcuts(request: web.Request):
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+
+    appid = data.get("appid") if data.get("appid") is not None else data.get("qqbot_appid")
+    client_secret = (
+        data.get("client_secret")
+        if data.get("client_secret") is not None
+        else data.get("qqbot_client_secret")
+    )
+    ok, msg = await clear_qqbot_shortcuts(appid=appid, client_secret=client_secret)
+    return web.json_response({"code": 0 if ok else 1, "message": msg})
+
 _qqbot_bind_lock = asyncio.Lock()
 
 async def handle_qqbot_bind(request: web.Request):
@@ -606,6 +640,8 @@ def create_app() -> web.Application:
     app.router.add_post("/api/webui/notify/qqbot/import_config", handle_qqbot_import)
     app.router.add_post("/api/webui/notify/qqbot/bind", handle_qqbot_bind)
     app.router.add_get("/api/webui/notify/qqbot/status", handle_qqbot_status)
+    app.router.add_post("/api/webui/notify/qqbot/sync_shortcuts", handle_qqbot_sync_shortcuts)
+    app.router.add_post("/api/webui/notify/qqbot/clear_shortcuts", handle_qqbot_clear_shortcuts)
 
     app.router.add_get("/api/notify/tutorial/{provider}", handle_notify_tutorial)
 

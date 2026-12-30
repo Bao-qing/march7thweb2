@@ -2547,6 +2547,7 @@
               <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
                 <span id="qqbotReceiverStatusBadge" style="font-size: 12px; padding: 4px 10px; border-radius: 6px; background: rgba(0,0,0,0.05); color: #64748b; font-weight: 600;">检测中...</span>
                 <button class="btn-secondary" style="background: white; border: 1px solid #6366f1; color: #4f46e5; padding: 7px 14px; font-size: 13px; font-weight: 600;" onclick="importQqBotFromM7A()">从三月七小助手设置导入</button>
+                <button id="qqbotSyncShortcutsBtn" class="btn-secondary" style="background: #f5f3ff; border: 1px solid #ddd6fe; color: #6d28d9; padding: 7px 14px; font-size: 13px; font-weight: 600;" onclick="syncQqBotShortcuts()">同步快捷栏</button>
                 <button id="qqbotTestBtn" class="btn-secondary" style="background: #eef2ff; border: 1px solid #c7d2fe; color: #4338ca; padding: 7px 14px; font-size: 13px; font-weight: 600;" onclick="testQqBotNotification()">发送测试消息</button>
                 <button class="quick-start-btn" style="width: auto; padding: 7px 18px; font-size: 13px; background: #6366f1;" onclick="saveWebUIOnlyConfig()">保存设置</button>
               </div>
@@ -2654,7 +2655,9 @@
             <b>💡 QQ 官方机器人指令接入说明：</b><br>
             • <b>生效条件：</b> 需同时开启「启用 QQ 官方机器人推送」与「启用 QQ 官方机器人指令接入」，且填写有效的 AppID / AppSecret；仅响应上方已绑定的单聊 <code style="background: #e0e7ff; padding: 1px 5px; border-radius: 3px;">openid</code> 与群聊 <code style="background: #e0e7ff; padding: 1px 5px; border-radius: 3px;">group_openid</code>。<br>
             • <b>触发方式：</b> 单聊直接发送指令，群聊中 <code style="background: #e0e7ff; padding: 1px 5px; border-radius: 3px;">@机器人 /状态</code>；指令回复为被动消息，不消耗主动推送额度。<br>
-            • <b>可用指令：</b> <code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/状态</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/任务</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/启动 任务名</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/停止</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/日志 [行数]</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/定时</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/帮助</code>，以及 <code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/每日</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/清体力</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/差分宇宙</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/main</code> 等快捷任务指令。
+            • <b>可用指令：</b> <code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/状态</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/任务</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/启动 任务名</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/停止</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/日志 [行数]</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/定时</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/帮助</code>，以及 <code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/每日</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/清体力</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/差分宇宙</code>、<code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/main</code> 等快捷任务指令。<br>
+            • <b>QQ 快捷栏：</b> 点击上方「同步快捷栏」可将常用指令一键注册到单聊底部菜单与单聊/群聊 <code style="background: #e0e7ff; padding: 1px 4px; border-radius: 3px;">/</code> 指令面板；如需移除可点击
+            <button id="qqbotClearShortcutsBtn" type="button" onclick="clearQqBotShortcuts()" style="background: transparent; border: none; color: #dc2626; cursor: pointer; font-size: 12px; font-weight: 600; text-decoration: underline; padding: 0 2px;">清空快捷栏</button>。
           </div>
         </div>
 
@@ -3519,6 +3522,66 @@
           renderQqBotReceiverStatus(json.data);
         }
       } catch (e) {}
+    }
+
+    async function syncQqBotShortcuts() {
+      const btn = document.getElementById('qqbotSyncShortcutsBtn');
+      const originalText = btn ? btn.innerText : '同步快捷栏';
+      const appid = (document.getElementById('webui_cfg_qqbot_appid')?.value || '').trim();
+      const clientSecret = (document.getElementById('webui_cfg_qqbot_client_secret')?.value || '').trim();
+      if (!appid || !clientSecret) {
+        showToast('请先填写机器人 AppID 与 AppSecret');
+        return;
+      }
+
+      if (btn) { btn.disabled = true; btn.innerText = '正在同步...'; }
+      try {
+        const res = await fetch('/api/webui/notify/qqbot/sync_shortcuts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ appid: appid, client_secret: clientSecret })
+        });
+        const json = await res.json();
+        if (json.code === 0) {
+          showToast(json.message || 'QQ 快捷栏同步成功');
+        } else {
+          showToast(`同步失败: ${json.message || '未知错误'}`);
+        }
+      } catch (e) {
+        showToast(`同步请求异常: ${e}`);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = originalText; }
+      }
+    }
+
+    async function clearQqBotShortcuts() {
+      if (!confirm('确定要清空 QQ 官方机器人的单聊底部菜单与指令面板吗？')) return;
+      const btn = document.getElementById('qqbotClearShortcutsBtn');
+      const appid = (document.getElementById('webui_cfg_qqbot_appid')?.value || '').trim();
+      const clientSecret = (document.getElementById('webui_cfg_qqbot_client_secret')?.value || '').trim();
+      if (!appid || !clientSecret) {
+        showToast('请先填写机器人 AppID 与 AppSecret');
+        return;
+      }
+
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/webui/notify/qqbot/clear_shortcuts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ appid: appid, client_secret: clientSecret })
+        });
+        const json = await res.json();
+        if (json.code === 0) {
+          showToast(json.message || '已清空 QQ 快捷栏');
+        } else {
+          showToast(`清空失败: ${json.message || '未知错误'}`);
+        }
+      } catch (e) {
+        showToast(`请求异常: ${e}`);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function importQqBotFromM7A() {
